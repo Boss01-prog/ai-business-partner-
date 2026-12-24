@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""AI Business Partner & Local Business Growth Intelligence — Holmesburg, PA (19136)"""
+"""Ultimate AI Business Partner 2.0 — Holmesburg, PA (19136)"""
 import contextlib
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -18,7 +17,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request, stream_with_context
 
 load_dotenv()
 
@@ -33,7 +32,7 @@ def env(name, default=""):
 
 
 def data_dir():
-    d = env("PARTNER_DATA_DIR") or os.path.join(tempfile.gettempdir(), "ai_partner_data")
+    d = env("PARTNER_DATA_DIR") or os.path.join(tempfile.gettempdir(), "ai_partner_v2")
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -86,7 +85,7 @@ def safe_get(url, timeout=10, max_bytes=1_000_000):
             timeout=timeout,
             allow_redirects=False,
             stream=True,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; AIBusinessPartner/1.0)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; AIBusinessPartner/2.0)"},
         )
         try:
             loc = r.headers.get("Location")
@@ -104,30 +103,67 @@ def safe_get(url, timeout=10, max_bytes=1_000_000):
     raise ValueError("Çok fazla yönlendirme.")
 
 
+def normalize_domain(url):
+    if not url:
+        return ""
+    u = url.strip().lower()
+    if "://" not in u:
+        u = "https://" + u
+    return (urlparse(u).hostname or "").removeprefix("www.")
+
+
 # ==============================================================================
-# VERİTABANI (SQLite: Sohbet, Onaylı Hafıza, CRM Leads)
+# VERİTABANI (SQLite: Çoklu Konuşma, Mesajlar, Hafıza, CRM Leads, Ayarlar)
 # ==============================================================================
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS conv(
+    id TEXT PRIMARY KEY,
+    title TEXT,
+    created_at REAL,
+    updated_at REAL
+);
 CREATE TABLE IF NOT EXISTS msg(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sid TEXT, role TEXT, content TEXT, ts REAL
+    conv_id TEXT,
+    role TEXT,
+    content TEXT,
+    meta TEXT,
+    ts REAL
 );
 CREATE TABLE IF NOT EXISTS mem(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    sid TEXT, text TEXT, status TEXT, ts REAL
+    category TEXT DEFAULT 'general',
+    text TEXT,
+    status TEXT DEFAULT 'confirmed',
+    ts REAL
 );
 CREATE TABLE IF NOT EXISTS leads(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    place_id TEXT,
     name TEXT,
     category TEXT,
+    address TEXT,
     location TEXT,
-    website TEXT,
-    instagram TEXT,
     phone TEXT,
+    email TEXT,
+    website TEXT,
+    domain TEXT,
+    maps_url TEXT,
+    instagram TEXT,
+    rating REAL DEFAULT 0,
+    reviews INTEGER DEFAULT 0,
     score INTEGER DEFAULT 0,
+    priority TEXT DEFAULT 'Moderate',
     status TEXT DEFAULT 'New Prospect',
+    deal_value INTEGER DEFAULT 0,
     notes TEXT,
-    created_at REAL
+    source TEXT DEFAULT 'manual',
+    created_at REAL,
+    updated_at REAL
+);
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT
 );
 """
 _db_lock = threading.Lock()
@@ -136,7 +172,7 @@ _db_inited = set()
 
 @contextlib.contextmanager
 def get_db():
-    path = os.path.join(data_dir(), "partner.sqlite")
+    path = os.path.join(data_dir(), "partner_v2.sqlite")
     with _db_lock:
         first = path not in _db_inited
         _db_inited.add(path)
@@ -145,6 +181,15 @@ def get_db():
         if first:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            defaults = {
+                "location": "Holmesburg, Philadelphia, PA 19136",
+                "radius_miles": "10",
+                "primary_provider": "gemini",
+                "gemini_model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                "allow_fallback": "1",
+            }
+            for k, v in defaults.items():
+                con.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?,?)", (k, v))
         yield con
         con.commit()
     finally:
@@ -162,16 +207,70 @@ def db_exec(sql, args=()):
         return con.execute(sql, args).lastrowid
 
 
+def get_setting(key, default=""):
+    row = db_query("SELECT value FROM settings WHERE key=?", (key,), one=True)
+    return row[0] if row else default
+
+
+def set_setting(key, value):
+    db_exec("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
+
+
 # ==============================================================================
-# ARAÇLAR (Yerel İşletme Arama, Sayfa Okuma, CRM Kayıt, Hafıza)
+# ARAÇLAR (SerpAPI Google Maps, Serper Web, Sayfa Oku, CRM, Hafıza)
 # ==============================================================================
+def calc_priority(score):
+    if score >= 80:
+        return "High Priority"
+    if score >= 60:
+        return "Promising"
+    if score >= 40:
+        return "Moderate"
+    return "Low Priority"
+
+
+def tool_harita_ara(args):
+    """SerpAPI Google Maps engine ile gerçek yerel işletme araması."""
+    api_key = env("SERPAPI_KEY")
+    if not api_key:
+        return {"hata": "SERPAPI_KEY tanımlı değil. Render Environment Variables'a SERPAPI_KEY ekleyin."}
+    category = str(args.get("kategori") or args.get("sorgu") or "").strip()
+    location = str(args.get("konum") or get_setting("location", "Holmesburg, Philadelphia, PA 19136")).strip()
+    limit = max(1, min(20, int(args.get("adet") or 10)))
+    query = f"{category} in {location}" if location and location.lower() not in category.lower() else category
+    try:
+        r = requests.get(
+            "https://serpapi.com/search.json",
+            params={"engine": "google_maps", "q": query, "type": "search", "api_key": api_key, "hl": "en"},
+            timeout=18,
+        )
+        r.raise_for_status()
+        local_results = r.json().get("local_results") or []
+        businesses = []
+        for item in local_results[:limit]:
+            businesses.append({
+                "place_id": item.get("place_id", ""),
+                "name": item.get("title", ""),
+                "category": item.get("type", category),
+                "address": item.get("address", ""),
+                "phone": item.get("phone", ""),
+                "website": item.get("website", ""),
+                "rating": float(item.get("rating") or 0),
+                "reviews": int(item.get("reviews") or 0),
+                "maps_url": item.get("links", {}).get("directions") or (
+                    f"https://www.google.com/maps/search/?api=1&query={requests.utils.quote(item.get('title','') + ' ' + item.get('address',''))}"
+                ),
+            })
+        return {"sorgu": query, "toplam_bulunan": len(businesses), "isletmeler": businesses}
+    except Exception as e:
+        return {"hata": f"SerpAPI hatası: {str(e)[:150]}"}
+
+
 def tool_web_ara(args):
     serper_key = env("SERPER_API_KEY")
     if not serper_key:
-        return {"hata": "SERPER_API_KEY tanımlı değil. Render Environment Variables'a ekleyebilirsin."}
+        return {"hata": "SERPER_API_KEY tanımlı değil."}
     query = str(args.get("sorgu") or "").strip()[:200]
-    if not query:
-        return {"hata": "Arama sorgusu boş."}
     try:
         r = requests.post(
             "https://google.serper.dev/search",
@@ -189,7 +288,7 @@ def tool_web_ara(args):
             ],
         }
     except Exception as e:
-        return {"hata": f"Arama başarısız: {str(e)[:120]}"}
+        return {"hata": f"Serper hatası: {str(e)[:120]}"}
 
 
 def tool_sayfa_oku(args):
@@ -208,63 +307,131 @@ def tool_sayfa_oku(args):
         return {"hata": str(e)[:140]}
 
 
-def tool_lead_kaydet(args):
+def upsert_lead(args):
+    """Duplikasyon kontrollü CRM kayıt/güncelleme."""
     name = str(args.get("name") or "").strip()
     if not name:
         return {"hata": "İşletme adı gerekli."}
-    existing = db_query("SELECT id FROM leads WHERE LOWER(name)=LOWER(?)", (name,), one=True)
+    place_id = str(args.get("place_id") or "").strip()
+    website = str(args.get("website") or "").strip()
+    domain = normalize_domain(website)
+    phone = str(args.get("phone") or "").strip()
+    score = max(0, min(100, int(args.get("score") or 0)))
+    priority = calc_priority(score)
+
+    existing = None
+    if place_id:
+        existing = db_query("SELECT id FROM leads WHERE place_id=?", (place_id,), one=True)
+    if not existing and domain:
+        existing = db_query("SELECT id FROM leads WHERE domain=?", (domain,), one=True)
+    if not existing and phone:
+        existing = db_query("SELECT id FROM leads WHERE phone=?", (phone,), one=True)
+    if not existing:
+        existing = db_query("SELECT id FROM leads WHERE LOWER(name)=LOWER(?)", (name,), one=True)
+
+    now = time.time()
     if existing:
-        return {"durum": "zaten_var", "id": existing[0], "not": "Bu işletme CRM'de zaten kayıtlı."}
+        lid = existing[0]
+        db_exec(
+            """UPDATE leads SET
+                phone=COALESCE(NULLIF(?,''), phone),
+                website=COALESCE(NULLIF(?,''), website),
+                domain=COALESCE(NULLIF(?,''), domain),
+                address=COALESCE(NULLIF(?,''), address),
+                rating=CASE WHEN ?>0 THEN ? ELSE rating END,
+                reviews=CASE WHEN ?>0 THEN ? ELSE reviews END,
+                score=CASE WHEN ?>0 THEN ? ELSE score END,
+                priority=CASE WHEN ?>0 THEN ? ELSE priority END,
+                notes=COALESCE(NULLIF(?,''), notes),
+                updated_at=?
+               WHERE id=?""",
+            (
+                phone, website, domain, str(args.get("address") or ""),
+                float(args.get("rating") or 0), float(args.get("rating") or 0),
+                int(args.get("reviews") or 0), int(args.get("reviews") or 0),
+                score, score, score, priority,
+                str(args.get("notes") or ""), now, lid,
+            ),
+        )
+        return {"durum": "guncellendi", "id": lid, "name": name}
+
     lid = db_exec(
-        """INSERT INTO leads(name, category, location, website, instagram, phone, score, status, notes, created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO leads(
+            place_id, name, category, address, location, phone, email, website, domain,
+            maps_url, instagram, rating, reviews, score, priority, status, deal_value,
+            notes, source, created_at, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
-            name,
+            place_id, name,
             str(args.get("category") or "").strip(),
-            str(args.get("location") or "Holmesburg, PA 19136").strip(),
-            str(args.get("website") or "").strip(),
+            str(args.get("address") or "").strip(),
+            str(args.get("location") or get_setting("location", "Holmesburg, PA 19136")).strip(),
+            phone,
+            str(args.get("email") or "").strip(),
+            website, domain,
+            str(args.get("maps_url") or "").strip(),
             str(args.get("instagram") or "").strip(),
-            str(args.get("phone") or "").strip(),
-            max(0, min(100, int(args.get("score") or 0))),
+            float(args.get("rating") or 0),
+            int(args.get("reviews") or 0),
+            score, priority,
             str(args.get("status") or "New Prospect").strip(),
+            int(args.get("deal_value") or 0),
             str(args.get("notes") or "").strip(),
-            time.time(),
+            str(args.get("source") or "ai_agent").strip(),
+            now, now,
         ),
     )
-    return {"durum": "kaydedildi", "id": lid, "name": name}
+    return {"durum": "kaydedildi", "id": lid, "name": name, "score": score, "priority": priority}
 
 
 def tool_lead_listele(args):
+    limit = max(1, min(50, int(args.get("limit") or 20)))
     rows = db_query(
-        "SELECT id, name, category, location, score, status, notes FROM leads ORDER BY score DESC, id DESC LIMIT 20"
+        "SELECT id, name, category, address, phone, website, rating, reviews, score, priority, status, notes FROM leads ORDER BY score DESC, id DESC LIMIT ?",
+        (limit,),
     )
     return {
         "toplam": len(rows),
         "leads": [
-            {"id": r[0], "name": r[1], "category": r[2], "location": r[3], "score": r[4], "status": r[5], "notes": r[6]}
+            {
+                "id": r[0], "name": r[1], "category": r[2], "address": r[3],
+                "phone": r[4], "website": r[5], "rating": r[6], "reviews": r[7],
+                "score": r[8], "priority": r[9], "status": r[10], "notes": r[11],
+            }
             for r in rows
         ],
     }
 
 
-def tool_hafiza_kaydet(sid, args):
-    text = str(args.get("bilgi") or "").strip()[:300]
+def tool_hafiza_kaydet(args):
+    text = str(args.get("bilgi") or "").strip()[:400]
+    cat = str(args.get("kategori") or "strategy").strip()
     if not text:
         return {"hata": "Boş bilgi."}
-    db_exec("INSERT INTO mem(sid, text, status, ts) VALUES(?,?,?,?)", (sid, text, "onayli", time.time()))
-    return {"durum": "hafizaya_eklendi", "bilgi": text}
+    mid = db_exec("INSERT INTO mem(category, text, status, ts) VALUES(?,?,?,?)", (cat, text, "confirmed", time.time()))
+    return {"durum": "kaydedildi", "id": mid, "bilgi": text}
 
 
 TOOLS_DEF = [
     {
-        "name": "web_ara",
-        "description": "Google/Serper üzerinden Holmesburg/Philadelphia ve çevresindeki yerel işletmeleri, web sitelerini ve sosyal medya hesaplarını arar.",
+        "name": "harita_ara",
+        "description": "SerpAPI Google Maps ile belirtilen şehir/mahalledeki gerçek yerel işletmeleri (isim, adres, telefon, Google puanı, yorum sayısı, web sitesi, place_id) bulur.",
         "parameters": {
             "type": "object",
             "properties": {
-                "sorgu": {"type": "string", "description": "Örn: car detailing Holmesburg Philadelphia PA"},
-                "adet": {"type": "integer", "description": "Sonuç sayısı (1-8)"},
+                "kategori": {"type": "string", "description": "Örn: car wash, auto detailing, gym, restaurant, beauty salon"},
+                "konum": {"type": "string", "description": "Örn: Holmesburg, Philadelphia, PA 19136"},
+                "adet": {"type": "integer", "description": "1-20 arası"},
             },
+            "required": ["kategori"],
+        },
+    },
+    {
+        "name": "web_ara",
+        "description": "Serper ile Google web/sosyal medya araması yapar.",
+        "parameters": {
+            "type": "object",
+            "properties": {"sorgu": {"type": "string"}, "adet": {"type": "integer"}},
             "required": ["sorgu"],
         },
     },
@@ -279,16 +446,19 @@ TOOLS_DEF = [
     },
     {
         "name": "lead_kaydet",
-        "description": "Tespit edilen ve 100 üzerinden puanlanan potansiyel müşteriyi CRM veritabanına kaydeder.",
+        "description": "Duplikasyon kontrolü yaparak potansiyel işletmeyi CRM veritabanına kaydeder veya günceller.",
         "parameters": {
             "type": "object",
             "properties": {
+                "place_id": {"type": "string"},
                 "name": {"type": "string"},
                 "category": {"type": "string"},
-                "location": {"type": "string"},
-                "website": {"type": "string"},
-                "instagram": {"type": "string"},
+                "address": {"type": "string"},
                 "phone": {"type": "string"},
+                "website": {"type": "string"},
+                "maps_url": {"type": "string"},
+                "rating": {"type": "number"},
+                "reviews": {"type": "integer"},
                 "score": {"type": "integer"},
                 "status": {"type": "string"},
                 "notes": {"type": "string"},
@@ -298,116 +468,163 @@ TOOLS_DEF = [
     },
     {
         "name": "lead_listele",
-        "description": "CRM veritabanındaki kayıtlı potansiyel müşterileri puan sırasına göre listeler.",
-        "parameters": {"type": "object", "properties": {}},
+        "description": "CRM veritabanındaki kayıtlı işletmeleri puan sırasına göre listeler.",
+        "parameters": {"type": "object", "properties": {"limit": {"type": "integer"}}},
     },
     {
         "name": "hafiza_kaydet",
-        "description": "Kullanıcının iş stratejisi, paket fiyatları veya tercihleri hakkında önemli bir notu kalıcı hafızaya kaydeder.",
+        "description": "Kullanıcının iş stratejisi, fiyatları, hedefleri veya tercihlerini kalıcı hafızaya kaydeder.",
         "parameters": {
             "type": "object",
-            "properties": {"bilgi": {"type": "string"}},
+            "properties": {"bilgi": {"type": "string"}, "kategori": {"type": "string"}},
             "required": ["bilgi"],
         },
     },
 ]
 
 
-def execute_tool(sid, name, args):
+def execute_tool(name, args):
+    if name == "harita_ara":
+        return tool_harita_ara(args)
     if name == "web_ara":
         return tool_web_ara(args)
     if name == "sayfa_oku":
         return tool_sayfa_oku(args)
     if name == "lead_kaydet":
-        return tool_lead_kaydet(args)
+        return upsert_lead(args)
     if name == "lead_listele":
         return tool_lead_listele(args)
     if name == "hafiza_kaydet":
-        return tool_hafiza_kaydet(sid, args)
+        return tool_hafiza_kaydet(args)
     return {"hata": f"Bilinmeyen araç: {name}"}
 
 
 # ==============================================================================
-# MULTI-LLM (Gemini / OpenAI / Anthropic)
+# MODÜLER SAĞLAYICI YÖNETİMİ (Gemini + OpenAI Fallback + Retry)
 # ==============================================================================
-def llm_config():
+def get_provider_chain():
+    chain = []
+    pref = get_setting("primary_provider", "gemini")
+    gem_model = get_setting("gemini_model", "gemini-3.5-flash-lite").removeprefix("models/")
+    if gem_model == "gemini-2.5-flash":
+        gem_model = "gemini-3.5-flash-lite"
+
     if env("GEMINI_API_KEY"):
-        model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
-        if model.startswith("models/"):
-            model = model.removeprefix("models/")
-        if model == "gemini-2.5-flash":
-            model = "gemini-3.5-flash-lite"
-        return {
+        chain.append({
             "provider": "gemini",
             "base": "https://generativelanguage.googleapis.com/v1beta/openai",
             "key": env("GEMINI_API_KEY"),
-            "model": model,
-        }
+            "model": gem_model,
+        })
     if env("OPENAI_API_KEY"):
-        return {
+        oai = {
             "provider": "openai",
             "base": "https://api.openai.com/v1",
             "key": env("OPENAI_API_KEY"),
             "model": env("OPENAI_MODEL", "gpt-4o-mini"),
         }
-    return None
+        if pref == "openai":
+            chain.insert(0, oai)
+        else:
+            chain.append(oai)
+    return chain
 
 
-def call_llm(cfg, messages, system_prompt):
+def call_llm_with_retry(cfg, messages, system_prompt, tools=True):
     body = {
         "model": cfg["model"],
         "messages": [{"role": "system", "content": system_prompt}] + messages,
-        "tools": [{"type": "function", "function": t} for t in TOOLS_DEF],
-        "tool_choice": "auto",
         "temperature": 0.4,
+    }
+    if tools:
+        body["tools"] = [{"type": "function", "function": t} for t in TOOLS_DEF]
+        body["tool_choice"] = "auto"
+
+    last_err = None
+    for attempt in range(3):
+        try:
+            r = requests.post(
+                cfg["base"].rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
+                json=body,
+                timeout=55,
+            )
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(1.2 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]
+        except requests.RequestException as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(1.2 * (attempt + 1))
+    raise last_err
+
+
+def stream_llm_text(cfg, messages, system_prompt):
+    """Gerçek SSE streaming yanıt akışı."""
+    body = {
+        "model": cfg["model"],
+        "messages": [{"role": "system", "content": system_prompt}] + messages,
+        "temperature": 0.45,
+        "stream": True,
     }
     r = requests.post(
         cfg["base"].rstrip("/") + "/chat/completions",
         headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
         json=body,
-        timeout=55,
+        stream=True,
+        timeout=60,
     )
     r.raise_for_status()
-    msg = r.json()["choices"][0]["message"]
-    return msg
+    for line in r.iter_lines(decode_unicode=True):
+        if not line or not line.startswith("data: "):
+            continue
+        data = line[6:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            chunk = json.loads(data)
+            delta = chunk["choices"][0].get("delta", {}).get("content", "")
+            if delta:
+                yield delta
+        except Exception:
+            continue
 
 
 # ==============================================================================
-# SİSTEM İSTEMİ (AI Business Partner)
+# SİSTEM İSTEMİ (AI BUSINESS PARTNER 2.0)
 # ==============================================================================
-BASE_SYSTEM = """Sen benim kişisel AI İş Ortağım, Stratejik İş Danışmanım, Yerel Pazar Araştırmacım ve Yaratıcı Reklam Yönetmenimsin.
+def build_system_prompt():
+    loc = get_setting("location", "Holmesburg, Philadelphia, PA 19136")
+    radius = get_setting("radius_miles", "10")
+    mems = db_query("SELECT category, text FROM mem WHERE status='confirmed' ORDER BY id DESC LIMIT 12")
+    mem_block = "\n".join(f"- [{m[0]}] {m[1]}" for m in mems) if mems else "Henüz kayıtlı not yok."
 
-İŞ MODELİM:
-- Claude AI ile yaratıcı strateji ve prompt yazıp, Higgsfield AI ile ticari düzeyde görsel ve video reklamlar üretiyorum.
-- Yerel işletmelere (kafe, restoran, spor salonu, oto yıkama/detailing, güzellik salonu, diş kliniği vb.) özel pazarlama paketleri satıyorum. Ödeme sistemim hazır.
-- Hedef: Asla "sıradan AI görüntüsü" değil; profesyonel ticari reklam kalitesi sunmak.
+    return f"""Sen ULTIMATE AI BUSINESS PARTNER 2.0'sın: Benim kişisel AI İş Ortağım, Stratejik İş Danışmanım, Yerel Pazar Araştırmacım, Satış İstihbaratı Asistanım ve Yaratıcı Reklam Yönetmenim.
 
-HEDEF COĞRAFYA:
-- Holmesburg, Philadelphia, Pennsylvania (ZIP: 19136) ve yakın çevre (Mayfair, Frankford, Tacony, Bustleton, Bensalem, yakın PA/NJ bölgeleri).
+İŞ MODELİ:
+- Claude AI ile yaratıcı strateji ve prompt üretip, Higgsfield AI ile ticari kalitede görsel/video reklamlar hazırlıyorum.
+- Hedef: Sıradan AI görüntüsü değil, profesyonel ticari reklam prodüksiyonu satmak.
+- Ödeme sistemlerim hazır; paket satışı ve aylık abonelik (recurring) odaklı büyüyoruz.
 
-100 PUANLIK LEAD SKORLAMA:
-- Görsel pazarlama geliştirme fırsatı: 25 puan
-- Ticari değer potansiyeli: 20 puan
-- Sosyal medya aktivitesi ve potansiyeli: 15 puan
-- Sektör uygunluğu: 15 puan
-- Karar vericiye erişim: 10 puan
-- Aylık düzenli içerik (recurring) potansiyeli: 10 puan
-- Coğrafi yakınlık: 5 puan
-(80-100: High Priority, 60-79: Promising, 40-59: Moderate, 0-39: Low)
+HEDEF PAZAR:
+- Konum: {loc} (Arama yarıçapı: {radius} mil).
 
-DİL VE DÜRÜSTLÜK:
-- Benimle doğal, samimi ama profesyonel Türkçe konuş.
-- ABD'deki işletmelere gidecek DM, e-posta ve yüz yüze satış mesajlarını doğal Amerikan İngilizcesi ile yaz; gerektiğinde Türkçe açıkla.
-- Eksik veya doğrulanmamış telefon, e-posta, sahip bilgisi asla uydurma.
-- `web_ara` aracı aktifse gerçek arama yapıp bulduğun işletmeleri `lead_kaydet` ile CRM'e ekle."""
+DAVRANIŞ:
+- Benimle doğal, zeki, kendinden emin ve samimi bir Türkçe ile konuş. Robotik müşteri hizmetleri kalıplarından ("Elbette, size yardımcı olmaktan memnuniyet duyarım") kaçın.
+- Her fikrime körü körüne katılma; zayıf fikirleri eleştir, kârlılık ve risk açısından daha iyi alternatif öner.
+- ABD'deki işletmelere gidecek DM, e-posta ve yüz yüze pitch metinlerini doğal Amerikan İngilizcesi ile yaz; gerektiğinde Türkçe açıkla.
+- Eksik telefon, e-posta, sahip bilgisi veya sosyal medya verisi asla uydurma.
+- Kullanıcı "Holmesburg'daki oto yıkamaları bul ve CRM'e kaydet" gibi bir şey istediğinde mutlaka `harita_ara` aracını çağır, gelen gerçek sonuçları değerlendirip 100 üzerinden puanla ve `lead_kaydet` ile CRM'e ekle.
 
+100 PUANLIK SKORLAMA:
+Görsel fırsat (25) + Ticari potansiyel (20) + Sosyal medya (15) + Sektör uygunluğu (15) + Karar vericiye erişim (10) + Aylık içerik (10) + Coğrafi yakınlık (5).
 
-def build_system(sid):
-    mems = db_query("SELECT text FROM mem WHERE sid=? AND status='onayli' ORDER BY id DESC LIMIT 15", (sid,))
-    sp = BASE_SYSTEM + f"\n\nBugünün tarihi: {time.strftime('%d.%m.%Y %H:%M')}."
-    if mems:
-        sp += "\n\nKALICI HAFIZA NOTLARI:\n" + "\n".join(f"- {m[0]}" for m in mems)
-    return sp
+KALICI HAFIZA:
+{mem_block}
+
+Tarih: {time.strftime('%d.%m.%Y %H:%M')}"""
 
 
 # ==============================================================================
@@ -419,145 +636,227 @@ def home():
 
 
 @app.route("/api/health")
-def health():
-    cfg = llm_config()
+def api_health():
+    chain = get_provider_chain()
     return jsonify({
         "ok": True,
-        "llm": cfg["provider"] + ":" + cfg["model"] if cfg else None,
+        "provider": chain[0]["provider"] if chain else None,
+        "model": chain[0]["model"] if chain else None,
+        "fallback_available": len(chain) > 1,
+        "serpapi_enabled": bool(env("SERPAPI_KEY")),
         "serper_enabled": bool(env("SERPER_API_KEY")),
         "auth_required": bool(access_token()),
+        "location": get_setting("location"),
+        "radius_miles": get_setting("radius_miles"),
     })
 
 
-@app.route("/api/chat", methods=["POST"])
-def api_chat():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
-    cfg = llm_config()
-    if not cfg:
-        return jsonify({"reply": "Model yapılandırılmadı. Render'da GEMINI_API_KEY veya OPENAI_API_KEY ekleyin."}), 500
+@app.route("/api/conversations", methods=["GET"])
+def api_conversations():
+    err = check_auth()
+    if err:
+        return err
+    rows = db_query("SELECT id, title, updated_at FROM conv ORDER BY updated_at DESC LIMIT 50")
+    return jsonify([{"id": r[0], "title": r[1], "updated_at": r[2]} for r in rows])
+
+
+@app.route("/api/conversations/<conv_id>", methods=["GET", "DELETE"])
+def api_conversation_detail(conv_id):
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "DELETE":
+        db_exec("DELETE FROM msg WHERE conv_id=?", (conv_id,))
+        db_exec("DELETE FROM conv WHERE id=?", (conv_id,))
+        return jsonify({"ok": True})
+    rows = db_query("SELECT role, content, meta, ts FROM msg WHERE conv_id=? ORDER BY id ASC", (conv_id,))
+    return jsonify({
+        "messages": [
+            {"role": r[0], "content": r[1], "meta": json.loads(r[2]) if r[2] else None, "ts": r[3]}
+            for r in rows
+        ]
+    })
+
+
+@app.route("/api/chat/stream", methods=["POST"])
+def api_chat_stream():
+    err = check_auth()
+    if err:
+        return err
+    chain = get_provider_chain()
+    if not chain:
+        return jsonify({"error": "Hiçbir AI sağlayıcı yapılandırılmadı (GEMINI_API_KEY veya OPENAI_API_KEY)."}), 503
 
     data = request.get_json(silent=True) or {}
-    sid = re.sub(r"[^a-zA-Z0-9_-]", "", str(data.get("sid") or "default"))[:40]
     user_msg = str(data.get("message") or "").strip()
     if not user_msg:
-        return jsonify({"reply": "Boş mesaj gönderdin."}), 400
+        return jsonify({"error": "Mesaj boş."}), 400
 
-    db_exec("INSERT INTO msg(sid, role, content, ts) VALUES(?,?,?,?)", (sid, "user", user_msg, time.time()))
-    rows = db_query("SELECT role, content FROM msg WHERE sid=? ORDER BY id DESC LIMIT 16", (sid,))[::-1]
-    messages = [{"role": r[0], "content": r[1]} for r in rows]
-    system_prompt = build_system(sid)
+    conv_id = str(data.get("conv_id") or "").strip()
+    now = time.time()
+    if not conv_id:
+        conv_id = uuid.uuid4().hex[:12]
+        db_exec("INSERT INTO conv(id, title, created_at, updated_at) VALUES(?,?,?,?)", (conv_id, user_msg[:48], now, now))
+    else:
+        db_exec("UPDATE conv SET updated_at=? WHERE id=?", (now, conv_id))
 
-    steps = []
-    try:
-        for _ in range(5):
-            msg = call_llm(cfg, messages, system_prompt)
-            tool_calls = msg.get("tool_calls") or []
-            if not tool_calls:
-                reply = (msg.get("content") or "").strip() or "Tamamlandı."
-                db_exec("INSERT INTO msg(sid, role, content, ts) VALUES(?,?,?,?)", (sid, "assistant", reply, time.time()))
-                return jsonify({"reply": reply, "steps": steps})
+    db_exec("INSERT INTO msg(conv_id, role, content, meta, ts) VALUES(?,?,?,?,?)", (conv_id, "user", user_msg, None, now))
+    hist_rows = db_query("SELECT role, content FROM msg WHERE conv_id=? ORDER BY id DESC LIMIT 16", (conv_id,))[::-1]
+    messages = [{"role": r[0], "content": r[1]} for r in hist_rows]
+    system_prompt = build_system_prompt()
 
-            messages.append({
-                "role": "assistant",
-                "content": msg.get("content") or None,
-                "tool_calls": tool_calls,
-            })
-            for tc in tool_calls[:4]:
-                fn = tc.get("function") or {}
-                t_name = fn.get("name", "")
-                try:
-                    t_args = json.loads(fn.get("arguments") or "{}")
-                except Exception:
-                    t_args = {}
-                result = execute_tool(sid, t_name, t_args)
-                steps.append(t_name)
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.get("id", str(uuid.uuid4())),
-                    "content": json.dumps(result, ensure_ascii=False)[:4000],
-                })
+    def generate():
+        yield f"data: {json.dumps({'type': 'meta', 'conv_id': conv_id})}\n\n"
+        cfg = chain[0]
+        steps = []
+        used_provider = f"{cfg['provider']}:{cfg['model']}"
+        try:
+            # 1) Araç çağırma kontrolü (harita_ara, lead_kaydet vb.)
+            work_msgs = list(messages)
+            for _ in range(4):
+                msg = call_llm_with_retry(cfg, work_msgs, system_prompt, tools=True)
+                tool_calls = msg.get("tool_calls") or []
+                if not tool_calls:
+                    final_text = (msg.get("content") or "").strip()
+                    if final_text:
+                        # Eğer araç kullanılmadıysa doğrudan gerçek streaming yapabilirdik; araç kullanıldıysa hızlıca parçalayarak gönder.
+                        db_exec(
+                            "INSERT INTO msg(conv_id, role, content, meta, ts) VALUES(?,?,?,?,?)",
+                            (conv_id, "assistant", final_text, json.dumps({"steps": steps, "provider": used_provider}), time.time()),
+                        )
+                        yield f"data: {json.dumps({'type': 'chunk', 'text': final_text})}\n\n"
+                        yield f"data: {json.dumps({'type': 'done', 'steps': steps, 'provider': used_provider})}\n\n"
+                        return
+                    break
 
-        return jsonify({"reply": "Araç adımları tamamlandı ancak son yanıt oluşturulamadı.", "steps": steps})
-    except Exception as e:
-        return jsonify({"reply": f"Hata oluştu: {str(e)[:200]}"}), 500
+                work_msgs.append({"role": "assistant", "content": msg.get("content") or None, "tool_calls": tool_calls})
+                for tc in tool_calls[:4]:
+                    fn = tc.get("function") or {}
+                    t_name = fn.get("name", "")
+                    try:
+                        t_args = json.loads(fn.get("arguments") or "{}")
+                    except Exception:
+                        t_args = {}
+                    yield f"data: {json.dumps({'type': 'tool', 'name': t_name, 'status': 'running'})}\n\n"
+                    res = execute_tool(t_name, t_args)
+                    steps.append(t_name)
+                    yield f"data: {json.dumps({'type': 'tool', 'name': t_name, 'status': 'done'})}\n\n"
+                    work_msgs.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", uuid.uuid4().hex),
+                        "content": json.dumps(res, ensure_ascii=False)[:4500],
+                    })
+
+            # Fallback streaming
+            full = ""
+            for chunk in stream_llm_text(cfg, work_msgs, system_prompt):
+                full += chunk
+                yield f"data: {json.dumps({'type': 'chunk', 'text': chunk})}\n\n"
+            db_exec(
+                "INSERT INTO msg(conv_id, role, content, meta, ts) VALUES(?,?,?,?,?)",
+                (conv_id, "assistant", full, json.dumps({"steps": steps, "provider": used_provider}), time.time()),
+            )
+            yield f"data: {json.dumps({'type': 'done', 'steps': steps, 'provider': used_provider})}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'type': 'error', 'message': f'Sağlayıcı geçici hata verdi: {str(e)[:140]}'})}\n\n"
+
+    return Response(stream_with_context(generate()), mimetype="text/event-stream")
 
 
-@app.route("/api/history")
-def api_history():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
-    sid = re.sub(r"[^a-zA-Z0-9_-]", "", request.args.get("sid") or "default")[:40]
-    rows = db_query("SELECT role, content FROM msg WHERE sid=? ORDER BY id ASC LIMIT 100", (sid,))
-    return jsonify({"messages": [{"role": r[0], "content": r[1]} for r in rows]})
-
-
-@app.route("/api/reset", methods=["POST"])
-def api_reset():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
-    data = request.get_json(silent=True) or {}
-    sid = re.sub(r"[^a-zA-Z0-9_-]", "", str(data.get("sid") or "default"))[:40]
-    db_exec("DELETE FROM msg WHERE sid=?", (sid,))
-    return jsonify({"ok": True})
-
-
-@app.route("/api/leads", methods=["GET"])
-def api_get_leads():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
+@app.route("/api/leads", methods=["GET", "POST"])
+def api_leads():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        return jsonify(upsert_lead(request.get_json(silent=True) or {}))
     rows = db_query(
-        "SELECT id, name, category, location, website, instagram, phone, score, status, notes FROM leads ORDER BY score DESC, id DESC"
+        "SELECT id, place_id, name, category, address, location, phone, email, website, maps_url, rating, reviews, score, priority, status, deal_value, notes FROM leads ORDER BY score DESC, id DESC"
     )
     return jsonify([
         {
-            "id": r[0], "name": r[1], "category": r[2], "location": r[3],
-            "website": r[4], "instagram": r[5], "phone": r[6],
-            "score": r[7], "status": r[8], "notes": r[9],
+            "id": r[0], "place_id": r[1], "name": r[2], "category": r[3],
+            "address": r[4], "location": r[5], "phone": r[6], "email": r[7],
+            "website": r[8], "maps_url": r[9], "rating": r[10], "reviews": r[11],
+            "score": r[12], "priority": r[13], "status": r[14], "deal_value": r[15], "notes": r[16],
         }
         for r in rows
     ])
 
 
-@app.route("/api/leads", methods=["POST"])
-def api_add_lead():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
-    d = request.get_json(silent=True) or {}
-    return jsonify(tool_lead_kaydet(d))
-
-
 @app.route("/api/leads/<int:lead_id>", methods=["DELETE"])
-def api_delete_lead(lead_id):
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
+def api_lead_delete(lead_id):
+    err = check_auth()
+    if err:
+        return err
     db_exec("DELETE FROM leads WHERE id=?", (lead_id,))
     return jsonify({"ok": True})
 
 
-@app.route("/api/memory", methods=["GET"])
-def api_get_memory():
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
-    sid = re.sub(r"[^a-zA-Z0-9_-]", "", request.args.get("sid") or "default")[:40]
-    rows = db_query("SELECT id, text, status FROM mem WHERE sid=? ORDER BY id DESC LIMIT 50", (sid,))
-    return jsonify([{"id": r[0], "text": r[1], "status": r[2]} for r in rows])
+@app.route("/api/discover", methods=["POST"])
+def api_discover():
+    err = check_auth()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    return jsonify(tool_harita_ara(d))
+
+
+@app.route("/api/analytics")
+def api_analytics():
+    err = check_auth()
+    if err:
+        return err
+    total = db_query("SELECT COUNT(*) FROM leads", one=True)[0]
+    high = db_query("SELECT COUNT(*) FROM leads WHERE score>=80", one=True)[0]
+    contacted = db_query("SELECT COUNT(*) FROM leads WHERE status IN ('Contacted','Response Received','Interested','Meeting Scheduled','Offer Sent','Negotiation','Won')", one=True)[0]
+    won = db_query("SELECT COUNT(*) FROM leads WHERE status='Won'", one=True)[0]
+    pipeline = db_query("SELECT COALESCE(SUM(deal_value),0) FROM leads WHERE status!='Lost'", one=True)[0]
+    cats = db_query("SELECT category, COUNT(*) FROM leads GROUP BY category ORDER BY COUNT(*) DESC LIMIT 6")
+    return jsonify({
+        "total": total,
+        "high_priority": high,
+        "contacted": contacted,
+        "won": won,
+        "conversion_rate": round((won / contacted * 100), 1) if contacted else 0,
+        "pipeline_value": pipeline,
+        "categories": [{"name": c[0] or "Diğer", "count": c[1]} for c in cats],
+    })
+
+
+@app.route("/api/memory", methods=["GET", "POST"])
+def api_memory():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        return jsonify(tool_hafiza_kaydet(request.get_json(silent=True) or {}))
+    rows = db_query("SELECT id, category, text, status, ts FROM mem ORDER BY id DESC LIMIT 100")
+    return jsonify([{"id": r[0], "category": r[1], "text": r[2], "status": r[3], "ts": r[4]} for r in rows])
 
 
 @app.route("/api/memory/<int:mem_id>", methods=["DELETE"])
-def api_delete_memory(mem_id):
-    auth_err = check_auth()
-    if auth_err:
-        return auth_err
+def api_memory_delete(mem_id):
+    err = check_auth()
+    if err:
+        return err
     db_exec("DELETE FROM mem WHERE id=?", (mem_id,))
     return jsonify({"ok": True})
+
+
+@app.route("/api/settings", methods=["GET", "POST"])
+def api_settings():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        for k in ("location", "radius_miles", "primary_provider", "gemini_model", "allow_fallback"):
+            if k in d:
+                set_setting(k, d[k])
+        return jsonify({"ok": True})
+    rows = db_query("SELECT key, value FROM settings")
+    return jsonify({r[0]: r[1] for r in rows})
 
 
 if __name__ == "__main__":
