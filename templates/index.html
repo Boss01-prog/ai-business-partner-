@@ -3,258 +3,379 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Business Partner — Holmesburg, PA</title>
+  <title>AI Business Partner 2.0 — Holmesburg, PA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #07090d; --panel: #10141c; --panel2: #151b26;
-      --line: rgba(212,175,55,0.22); --gold: #d4af37; --gold-soft: #f3d678;
-      --ink: #f5f2e8; --mute: #a4a9b3; --ok: #22c55e; --bad: #ef4444;
+      --bg: #0B0D10; --bg-2: #11151A; --side: #101318; --elev: #171C23;
+      --text: #F3F5F7; --muted: #929BA8; --border: #252B34;
+      --accent: #4F7CFF; --accent-soft: rgba(79,124,255,0.14);
+      --ok: #10B981; --warn: #F59E0B; --bad: #EF4444;
     }
     * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--ink); font: 14.5px/1.55 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-    .app { display: flex; flex-direction: column; height: 100%; }
-    header {
-      padding: 12px 22px; background: #0a0d13; border-bottom: 1px solid var(--line);
-      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .mk { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg, var(--gold), #9c7a1f); color: #090b0f; display: grid; place-items: center; font-weight: 800; }
-    .brand h1 { margin: 0; font-size: 15px; color: var(--gold-soft); }
-    .badge { font-size: 11px; color: var(--mute); border: 1px solid var(--line); padding: 2px 8px; border-radius: 99px; }
-    .tabs { display: flex; gap: 6px; }
-    button { font: inherit; cursor: pointer; border-radius: 8px; padding: 7px 13px; font-size: 13px; font-weight: 600; border: 1px solid transparent; }
-    .tab { background: transparent; color: var(--mute); }
-    .tab.active { background: var(--panel2); color: var(--gold-soft); border-color: var(--line); }
-    .btn-gold { background: var(--gold); color: #090b0f; }
-    .btn-ghost { background: var(--panel2); color: var(--ink); border-color: var(--line); }
+    html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 "Inter", -apple-system, sans-serif; }
+    .shell { display: grid; grid-template-columns: 256px 1fr; height: 100%; }
+    .sidebar { background: var(--side); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px; gap: 10px; overflow: hidden; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14px; padding: 4px 6px; }
+    .brand-dot { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); display: grid; place-items: center; font-size: 12px; color: #fff; font-weight: 700; }
+    .nav-item { display: flex; align-items: center; gap: 9px; width: 100%; background: transparent; border: 1px solid transparent; color: var(--muted); padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 500; text-align: left; }
+    .nav-item:hover { background: var(--elev); color: var(--text); }
+    .nav-item.active { background: var(--accent-soft); color: #fff; border-color: rgba(79,124,255,0.35); }
+    .conv-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .conv-item { padding: 7px 9px; border-radius: 7px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; justify-content: space-between; align-items: center; }
+    .conv-item:hover, .conv-item.active { background: var(--elev); color: var(--text); }
+
+    .main { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+    header { height: 54px; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--bg-2); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .pill { font-size: 11.5px; color: var(--muted); background: var(--elev); border: 1px solid var(--border); padding: 4px 10px; border-radius: 99px; }
+    .pill.ok { color: var(--ok); border-color: rgba(16,185,129,0.35); }
+
     .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
     .view.active { display: flex; }
 
-    #chat-box { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; max-width: 980px; width: 100%; margin: 0 auto; }
-    .msg { max-width: 84%; padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; }
-    .msg.user { align-self: flex-end; background: var(--panel2); border: 1px solid var(--line); }
-    .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid rgba(255,255,255,0.06); }
-    .steps { font-size: 11.5px; color: var(--gold-soft); margin-bottom: 6px; opacity: 0.85; }
-    .composer { padding: 12px 20px 16px; background: #0a0d13; border-top: 1px solid var(--line); }
-    .comp-in { max-width: 980px; margin: 0 auto; display: flex; gap: 10px; }
-    input, select, textarea {
-      background: var(--panel); border: 1px solid rgba(212,175,55,0.25); color: var(--ink);
-      padding: 10px 13px; border-radius: 9px; outline: none; font: inherit; font-size: 14px;
-    }
-    input:focus, select:focus, textarea:focus { border-color: var(--gold); }
-    #user-input { flex: 1; }
+    /* Chat */
+    #chat-scroll { flex: 1; overflow-y: auto; padding: 24px 20px; }
+    .chat-inner { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .msg { line-height: 1.6; word-break: break-word; }
+    .msg.user { align-self: flex-end; max-width: 78%; background: var(--elev); border: 1px solid var(--border); padding: 11px 15px; border-radius: 12px 12px 3px 12px; white-space: pre-wrap; }
+    .msg.assistant { align-self: flex-start; max-width: 100%; white-space: pre-wrap; }
+    .tool-chip { display: inline-block; font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 99px; margin-bottom: 6px; margin-right: 4px; }
+    .composer-wrap { padding: 14px 20px 18px; background: var(--bg-2); border-top: 1px solid var(--border); }
+    .composer { max-width: 820px; margin: 0 auto; background: var(--elev); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; display: flex; gap: 10px; align-items: flex-end; }
+    .composer:focus-within { border-color: var(--accent); }
+    textarea { flex: 1; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; resize: none; max-height: 150px; }
+    .btn { background: var(--accent); color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; }
+    .btn-ghost { background: var(--elev); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
 
-    .container { max-width: 1020px; width: 100%; margin: 0 auto; padding: 20px; overflow-y: auto; flex: 1; }
-    .form-grid {
-      background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 18px;
-    }
-    .form-grid textarea { grid-column: 1 / -1; min-height: 60px; resize: vertical; }
-    .card {
-      background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
-      margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 14px;
-    }
-    .meta { font-size: 12px; color: var(--mute); margin-top: 4px; }
-    .score { background: rgba(212,175,55,0.16); color: var(--gold-soft); border: 1px solid var(--line); padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; white-space: nowrap; }
-    .del { background: transparent; color: var(--bad); border: 1px solid rgba(239,68,68,0.35); padding: 4px 8px; font-size: 11px; margin-left: 6px; }
+    /* Sections */
+    .page { flex: 1; overflow-y: auto; padding: 24px; max-width: 1040px; width: 100%; margin: 0 auto; }
+    .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
+    .card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .card h4 { margin: 0 0 6px; font-size: 14px; }
+    .meta { font-size: 12px; color: var(--muted); }
+    input, select { background: var(--elev); border: 1px solid var(--border); color: var(--text); padding: 8px 11px; border-radius: 8px; font: inherit; font-size: 13px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; font-size: 12px; }
+    .stat-num { font-size: 24px; font-weight: 700; margin-top: 4px; }
+    @media (max-width: 820px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
   </style>
 </head>
 <body>
-  <div class="app">
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-dot">AI</div><span>Business Partner 2.0</span></div>
+    <button class="btn" style="width:100%;" onclick="newChat()">+ Yeni Sohbet</button>
+    <button class="nav-item active" onclick="showView('chat', this)">AI Asistan</button>
+    <button class="nav-item" onclick="showView('discover', this)">Business Discovery</button>
+    <button class="nav-item" onclick="showView('crm', this)">Lead CRM</button>
+    <button class="nav-item" onclick="showView('analytics', this)">Business Analytics</button>
+    <button class="nav-item" onclick="showView('memory', this)">Memory Center</button>
+    <button class="nav-item" onclick="showView('settings', this)">Settings</button>
+    <div class="conv-list" id="conv-list"></div>
+  </aside>
+
+  <div class="main">
     <header>
-      <div class="brand">
-        <div class="mk">AI</div>
-        <div>
-          <h1>AI Business Partner</h1>
-          <span class="badge">Holmesburg, PA • 19136</span>
-        </div>
+      <div class="row">
+        <strong style="font-size:13.5px;">AI Business Partner</strong>
+        <span class="pill" id="loc-pill">Holmesburg, PA 19136</span>
       </div>
-      <div class="tabs">
-        <button class="tab active" onclick="openTab('chat', this)">Asistan</button>
-        <button class="tab" onclick="openTab('crm', this)">Lead CRM</button>
-        <button class="tab" onclick="openTab('mem', this)">Hafıza</button>
-        <button class="btn-ghost" onclick="resetChat()">Sohbeti Temizle</button>
+      <div class="row">
+        <span class="pill" id="model-pill">Model: kontrol ediliyor</span>
+        <span class="pill" id="serp-pill">SerpAPI: -</span>
       </div>
     </header>
 
-    <section id="tab-chat" class="view active">
-      <div id="chat-box"></div>
-      <div class="composer">
-        <div class="comp-in">
-          <input id="user-input" placeholder="Örn: Holmesburg'da car detailing işletmelerini ara, puanla ve CRM'e kaydet..." onkeypress="if(event.key==='Enter') sendMsg()">
-          <button class="btn-gold" id="send-btn" onclick="sendMsg()">Gönder</button>
+    <!-- CHAT -->
+    <section id="view-chat" class="view active">
+      <div id="chat-scroll"><div class="chat-inner" id="chat-box"></div></div>
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea id="msg-input" rows="1" placeholder="Örn: Holmesburg'daki oto yıkamaları Google Maps'ten bul, puanları ve telefonlarıyla CRM'e kaydet..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendStream();}"></textarea>
+          <button class="btn" id="send-btn" onclick="sendStream()">Gönder</button>
         </div>
       </div>
     </section>
 
-    <section id="tab-crm" class="view">
-      <div class="container">
-        <div class="form-grid">
-          <input id="l-name" placeholder="İşletme Adı">
-          <input id="l-cat" placeholder="Sektör (Gym, Cafe...)">
-          <input id="l-loc" value="Holmesburg, PA 19136" placeholder="Konum">
-          <input id="l-score" type="number" min="0" max="100" placeholder="Puan (0-100)">
-          <select id="l-status">
-            <option>New Prospect</option>
-            <option>Researched</option>
-            <option>High Priority</option>
-            <option>Creative Concept Prepared</option>
-            <option>Contacted</option>
-            <option>Interested</option>
-            <option>Offer Sent</option>
-            <option>Won</option>
-          </select>
-          <textarea id="l-notes" placeholder="Notlar, görsel eksikler, önerilen paket..."></textarea>
-          <button class="btn-gold" onclick="addLead()">Lead Ekle</button>
+    <!-- DISCOVERY -->
+    <section id="view-discover" class="view">
+      <div class="page">
+        <h2 style="margin-top:0;">Business Discovery (SerpAPI Google Maps)</h2>
+        <div class="row">
+          <input id="d-cat" placeholder="Sektör (car wash, gym, restaurant...)" style="min-width:220px;">
+          <input id="d-loc" value="Holmesburg, Philadelphia, PA 19136" style="min-width:240px;">
+          <button class="btn" onclick="runDiscover()">Haritada Ara</button>
         </div>
-        <div id="leads-list"></div>
+        <div class="grid-cards" id="discover-results"></div>
       </div>
     </section>
 
-    <section id="tab-mem" class="view">
-      <div class="container">
-        <p style="color:var(--mute);font-size:13px;">Asistanın sohbet sırasında kaydettiği kalıcı iş ve strateji notları:</p>
+    <!-- CRM -->
+    <section id="view-crm" class="view">
+      <div class="page">
+        <h2 style="margin-top:0;">Lead CRM</h2>
+        <table>
+          <thead><tr><th>İşletme</th><th>Sektör</th><th>Telefon</th><th>Google</th><th>Skor</th><th>Durum</th><th></th></tr></thead>
+          <tbody id="crm-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ANALYTICS -->
+    <section id="view-analytics" class="view">
+      <div class="page">
+        <h2 style="margin-top:0;">Business Analytics</h2>
+        <div class="grid-cards" id="analytics-cards"></div>
+      </div>
+    </section>
+
+    <!-- MEMORY -->
+    <section id="view-memory" class="view">
+      <div class="page">
+        <h2 style="margin-top:0;">Memory Center</h2>
+        <div class="row" style="margin-bottom:14px;">
+          <input id="m-text" placeholder="Kalıcı iş/strateji notu ekle..." style="flex:1;">
+          <button class="btn" onclick="addMem()">Kaydet</button>
+        </div>
         <div id="mem-list"></div>
       </div>
     </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view">
+      <div class="page">
+        <h2 style="margin-top:0;">Settings &amp; Control Center</h2>
+        <div class="card" style="max-width:520px;display:flex;flex-direction:column;gap:12px;">
+          <div><label class="meta">Hedef Konum</label><br><input id="s-loc" style="width:100%;margin-top:4px;"></div>
+          <div><label class="meta">Arama Yarıçapı (mil)</label><br><input id="s-rad" type="number" style="width:100%;margin-top:4px;"></div>
+          <div><label class="meta">Gemini Modeli</label><br><input id="s-model" style="width:100%;margin-top:4px;"></div>
+          <button class="btn" onclick="saveSettings()">Ayarları Kaydet</button>
+        </div>
+      </div>
+    </section>
   </div>
+</div>
 
-  <script>
-    let sid = localStorage.getItem("partner_sid");
-    if (!sid) { sid = "s_" + Math.random().toString(36).slice(2, 12); localStorage.setItem("partner_sid", sid); }
+<script>
+let currentConv = null;
+const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
-    function esc(s) { return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c])); }
-    function headers() {
-      const h = { "Content-Type": "application/json" };
-      const tok = sessionStorage.getItem("partner_tok");
-      if (tok) h["X-API-Token"] = tok;
-      return h;
-    }
+function showView(id, btn) {
+  document.querySelectorAll(".nav-item").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.getElementById("view-" + id).classList.add("active");
+  if (id === "crm") loadCrm();
+  if (id === "analytics") loadAnalytics();
+  if (id === "memory") loadMem();
+  if (id === "settings") loadSettings();
+}
 
-    function openTab(name, btn) {
-      document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
-      document.getElementById("tab-" + name).classList.add("active");
-      if (name === "crm") loadLeads();
-      if (name === "mem") loadMem();
-    }
+async function checkHealth() {
+  const r = await fetch("/api/health").then(x => x.json());
+  document.getElementById("model-pill").textContent = r.provider ? `${r.provider} · ${r.model}` : "API Eksik";
+  document.getElementById("model-pill").classList.toggle("ok", !!r.provider);
+  document.getElementById("serp-pill").textContent = r.serpapi_enabled ? "SerpAPI: Bağlı" : "SerpAPI: Eksik";
+  document.getElementById("serp-pill").classList.toggle("ok", !!r.serpapi_enabled);
+  if (r.location) document.getElementById("loc-pill").textContent = r.location;
+}
 
-    function addBubble(role, text, steps) {
-      const box = document.getElementById("chat-box");
-      const div = document.createElement("div");
-      div.className = "msg " + role;
-      div.innerHTML = (steps && steps.length ? `<div class="steps">Kullanılan araçlar: ${esc(steps.join(", "))}</div>` : "") + esc(text);
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-    }
+async function loadConvs() {
+  const list = await fetch("/api/conversations").then(x => x.json());
+  document.getElementById("conv-list").innerHTML = list.map(c =>
+    `<div class="conv-item ${c.id===currentConv?'active':''}" onclick="openConv('${c.id}')"><span>${esc(c.title)}</span></div>`
+  ).join("");
+}
 
-    async function loadHistory() {
-      const r = await fetch("/api/history?sid=" + encodeURIComponent(sid), { headers: headers() });
-      if (r.status === 401) {
-        const t = prompt("Erişim anahtarı (PARTNER_API_TOKEN):");
-        if (t) { sessionStorage.setItem("partner_tok", t); return loadHistory(); }
+function newChat() {
+  currentConv = null;
+  document.getElementById("chat-box").innerHTML = `<div class="msg assistant">Selam! Bugün Holmesburg çevresinde hangi sektörü tarayalım ya da mevcut CRM'den hangi işletmeye reklam konsepti hazırlayalım?</div>`;
+  loadConvs();
+}
+
+async function openConv(id) {
+  currentConv = id;
+  const d = await fetch("/api/conversations/" + id).then(x => x.json());
+  const box = document.getElementById("chat-box");
+  box.innerHTML = "";
+  (d.messages || []).forEach(m => {
+    const el = document.createElement("div");
+    el.className = "msg " + m.role;
+    el.textContent = m.content;
+    box.appendChild(el);
+  });
+  loadConvs();
+}
+
+async function sendStream() {
+  const inp = document.getElementById("msg-input");
+  const btn = document.getElementById("send-btn");
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = "";
+  btn.disabled = true;
+
+  const box = document.getElementById("chat-box");
+  const uEl = document.createElement("div");
+  uEl.className = "msg user";
+  uEl.textContent = text;
+  box.appendChild(uEl);
+
+  const aEl = document.createElement("div");
+  aEl.className = "msg assistant";
+  const toolsEl = document.createElement("div");
+  const textEl = document.createElement("div");
+  textEl.textContent = "Düşünüyor...";
+  aEl.appendChild(toolsEl);
+  aEl.appendChild(textEl);
+  box.appendChild(aEl);
+  const sc = document.getElementById("chat-scroll");
+  sc.scrollTop = sc.scrollHeight;
+
+  try {
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conv_id: currentConv, message: text })
+    });
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", started = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop();
+      for (const p of parts) {
+        if (!p.startsWith("data: ")) continue;
+        const ev = JSON.parse(p.slice(6));
+        if (ev.type === "meta") currentConv = ev.conv_id;
+        else if (ev.type === "tool") {
+          if (ev.status === "running") toolsEl.innerHTML += `<span class="tool-chip">${esc(ev.name)} çalışıyor...</span>`;
+        } else if (ev.type === "chunk") {
+          if (!started) { textEl.textContent = ""; started = true; }
+          textEl.textContent += ev.text;
+          sc.scrollTop = sc.scrollHeight;
+        } else if (ev.type === "error") {
+          textEl.textContent = ev.message;
+        }
       }
-      const d = await r.json();
-      const box = document.getElementById("chat-box");
-      box.innerHTML = "";
-      if (!d.messages || !d.messages.length) {
-        addBubble("assistant", "Selam! Ben senin AI İş Ortağın.\nHedef bölgemiz: Holmesburg, Philadelphia (PA 19136) ve çevresi.\nBana sektör/işletme sorabilir, puanlama yaptırabilir, CRM'e ekletebilir veya Amerikan İngilizcesiyle satış mesajı hazırlatabilirsin.");
-      } else {
-        d.messages.forEach(m => addBubble(m.role, m.content));
-      }
     }
+    loadConvs();
+  } catch (e) {
+    textEl.textContent = "Bağlantı hatası oluştu.";
+  } finally {
+    btn.disabled = false;
+  }
+}
 
-    async function sendMsg() {
-      const inp = document.getElementById("user-input");
-      const btn = document.getElementById("send-btn");
-      const text = inp.value.trim();
-      if (!text) return;
-      addBubble("user", text);
-      inp.value = "";
-      btn.disabled = true;
-      btn.textContent = "...";
-      try {
-        const r = await fetch("/api/chat", { method: "POST", headers: headers(), body: JSON.stringify({ sid, message: text }) });
-        const d = await r.json();
-        addBubble("assistant", d.reply || "Hata oluştu.", d.steps);
-      } catch (e) {
-        addBubble("assistant", "Bağlantı hatası.");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "Gönder";
-      }
-    }
+async function runDiscover() {
+  const kategori = document.getElementById("d-cat").value.trim();
+  const konum = document.getElementById("d-loc").value.trim();
+  if (!kategori) return;
+  const el = document.getElementById("discover-results");
+  el.innerHTML = "<div class='meta'>Google Maps taranıyor...</div>";
+  const d = await fetch("/api/discover", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kategori, konum, adet: 12 })
+  }).then(x => x.json());
+  if (d.hata) { el.innerHTML = `<div class="meta" style="color:var(--bad)">${esc(d.hata)}</div>`; return; }
+  el.innerHTML = (d.isletmeler || []).map(b => `
+    <div class="card">
+      <h4>${esc(b.name)}</h4>
+      <div class="meta">${esc(b.category)} • ⭐ ${b.rating} (${b.reviews})</div>
+      <div class="meta" style="margin-top:4px;">${esc(b.address)}</div>
+      <div class="meta">${esc(b.phone || "Telefon yok")}</div>
+      <div class="row" style="margin-top:10px;">
+        <button class="btn-ghost" onclick='saveLead(${JSON.stringify(b).replace(/'/g,"&#39;")})'>CRM'e Kaydet</button>
+        ${b.website ? `<a class="btn-ghost" style="text-decoration:none" href="${esc(b.website)}" target="_blank">Site</a>` : ""}
+      </div>
+    </div>
+  `).join("") || "<div class='meta'>Sonuç bulunamadı.</div>";
+}
 
-    async function resetChat() {
-      await fetch("/api/reset", { method: "POST", headers: headers(), body: JSON.stringify({ sid }) });
-      loadHistory();
-    }
+async function saveLead(b) {
+  await fetch("/api/leads", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...b, score: 70, source: "serpapi_maps" })
+  });
+  alert(b.name + " CRM'e kaydedildi.");
+}
 
-    async function loadLeads() {
-      const r = await fetch("/api/leads", { headers: headers() });
-      const list = await r.json();
-      const el = document.getElementById("leads-list");
-      el.innerHTML = list.length ? list.map(l => `
-        <div class="card">
-          <div>
-            <strong>${esc(l.name)}</strong>
-            <div class="meta">${esc(l.category)} • ${esc(l.location)} • ${esc(l.status)}</div>
-            ${l.notes ? `<div class="meta" style="color:var(--ink);margin-top:6px">${esc(l.notes)}</div>` : ""}
-          </div>
-          <div style="display:flex;align-items:center;">
-            <span class="score">${l.score}/100</span>
-            <button class="del" onclick="delLead(${l.id})">Sil</button>
-          </div>
-        </div>
-      `).join("") : '<p style="color:var(--mute)">Henüz kayıtlı işletme yok.</p>';
-    }
+async function loadCrm() {
+  const list = await fetch("/api/leads").then(x => x.json());
+  document.getElementById("crm-tbody").innerHTML = list.map(l => `
+    <tr>
+      <td><strong>${esc(l.name)}</strong><div class="meta">${esc(l.address)}</div></td>
+      <td>${esc(l.category)}</td>
+      <td>${esc(l.phone || "-")}</td>
+      <td>⭐ ${l.rating || "-"} (${l.reviews || 0})</td>
+      <td><span class="pill ok">${l.score}/100</span></td>
+      <td>${esc(l.status)}</td>
+      <td><button class="btn-ghost" onclick="delLead(${l.id})">Sil</button></td>
+    </tr>
+  `).join("") || `<tr><td colspan="7" class="meta">Henüz kayıtlı işletme yok.</td></tr>`;
+}
 
-    async function addLead() {
-      const name = document.getElementById("l-name").value.trim();
-      if (!name) return alert("İşletme adı girin.");
-      await fetch("/api/leads", {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({
-          name,
-          category: document.getElementById("l-cat").value,
-          location: document.getElementById("l-loc").value,
-          score: document.getElementById("l-score").value,
-          status: document.getElementById("l-status").value,
-          notes: document.getElementById("l-notes").value
-        })
-      });
-      document.getElementById("l-name").value = "";
-      document.getElementById("l-cat").value = "";
-      document.getElementById("l-score").value = "";
-      document.getElementById("l-notes").value = "";
-      loadLeads();
-    }
+async function delLead(id) { await fetch("/api/leads/" + id, { method: "DELETE" }); loadCrm(); }
 
-    async function delLead(id) {
-      await fetch("/api/leads/" + id, { method: "DELETE", headers: headers() });
-      loadLeads();
-    }
+async function loadAnalytics() {
+  const a = await fetch("/api/analytics").then(x => x.json());
+  document.getElementById("analytics-cards").innerHTML = `
+    <div class="card"><div class="meta">Toplam Lead</div><div class="stat-num">${a.total}</div></div>
+    <div class="card"><div class="meta">Yüksek Öncelik (80+)</div><div class="stat-num" style="color:var(--ok)">${a.high_priority}</div></div>
+    <div class="card"><div class="meta">İletişime Geçilen</div><div class="stat-num">${a.contacted}</div></div>
+    <div class="card"><div class="meta">Kazanılan Müşteri</div><div class="stat-num">${a.won}</div></div>
+    <div class="card"><div class="meta">Dönüşüm Oranı</div><div class="stat-num">%${a.conversion_rate}</div></div>
+    <div class="card"><div class="meta">Tahmini Pipeline</div><div class="stat-num">$${a.pipeline_value}</div></div>
+  `;
+}
 
-    async function loadMem() {
-      const r = await fetch("/api/memory?sid=" + encodeURIComponent(sid), { headers: headers() });
-      const list = await r.json();
-      const el = document.getElementById("mem-list");
-      el.innerHTML = list.length ? list.map(m => `
-        <div class="card">
-          <div>${esc(m.text)}</div>
-          <button class="del" onclick="delMem(${m.id})">Sil</button>
-        </div>
-      `).join("") : '<p style="color:var(--mute)">Henüz kayıtlı hafıza notu yok.</p>';
-    }
+async function loadMem() {
+  const list = await fetch("/api/memory").then(x => x.json());
+  document.getElementById("mem-list").innerHTML = list.map(m => `
+    <div class="card" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+      <div><span class="pill">${esc(m.category)}</span> ${esc(m.text)}</div>
+      <button class="btn-ghost" onclick="delMem(${m.id})">Sil</button>
+    </div>
+  `).join("") || `<div class="meta">Henüz kayıtlı not yok.</div>`;
+}
 
-    async function delMem(id) {
-      await fetch("/api/memory/" + id, { method: "DELETE", headers: headers() });
-      loadMem();
-    }
+async function addMem() {
+  const t = document.getElementById("m-text").value.trim();
+  if (!t) return;
+  await fetch("/api/memory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bilgi: t, kategori: "strategy" }) });
+  document.getElementById("m-text").value = "";
+  loadMem();
+}
+async function delMem(id) { await fetch("/api/memory/" + id, { method: "DELETE" }); loadMem(); }
 
-    loadHistory();
-  </script>
+async function loadSettings() {
+  const s = await fetch("/api/settings").then(x => x.json());
+  document.getElementById("s-loc").value = s.location || "";
+  document.getElementById("s-rad").value = s.radius_miles || "10";
+  document.getElementById("s-model").value = s.gemini_model || "gemini-3.5-flash-lite";
+}
+
+async function saveSettings() {
+  await fetch("/api/settings", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      location: document.getElementById("s-loc").value,
+      radius_miles: document.getElementById("s-rad").value,
+      gemini_model: document.getElementById("s-model").value
+    })
+  });
+  checkHealth();
+  alert("Ayarlar kaydedildi.");
+}
+
+checkHealth();
+newChat();
+</script>
 </body>
 </html>
