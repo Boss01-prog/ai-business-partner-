@@ -158,7 +158,7 @@
       <div class="page">
         <h2 style="margin-top:0;">Lead CRM</h2>
         <table>
-          <thead><tr><th>İşletme</th><th>Sektör</th><th>Telefon</th><th>Google</th><th>Skor</th><th>Durum</th><th></th></tr></thead>
+          <thead><tr><th>İşletme</th><th>Sektör</th><th>Telefon</th><th>E-posta</th><th>Google</th><th>Skor</th><th>Durum</th><th></th></tr></thead>
           <tbody id="crm-tbody"></tbody>
         </table>
       </div>
@@ -202,9 +202,9 @@ let currentConv = null;
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
 const TOOL_LABELS = {
-  harita_ara: "Google Maps'te işletmeler aranıyor",
+  harita_ara: "Google Maps'te işletmeler ve e-postalar aranıyor",
   web_ara: "Web ve sosyal medya taranıyor",
-  sayfa_oku: "İşletme web sitesi inceleniyor",
+  sayfa_oku: "Web sitesinden iletişim/e-posta çıkarılıyor",
   lead_kaydet: "Duplikasyon kontrolü ve CRM kaydı",
   lead_listele: "Mevcut CRM kayıtları kontrol ediliyor",
   hafiza_kaydet: "Stratejik not hafızaya kaydediliyor"
@@ -254,7 +254,7 @@ function newChat() {
       <h2>Tekrar hoş geldin.</h2>
       <p>Bugün Holmesburg ve çevresinde işimizi nasıl büyütüyoruz?</p>
       <div class="suggest-grid">
-        <button class="suggest-card" onclick="usePrompt('Holmesburg\'daki oto yıkama ve detailing işletmelerini Google Maps\'ten bul ve CRM\'e kaydet.')">
+        <button class="suggest-card" onclick="usePrompt('Holmesburg\'daki oto yıkama ve detailing işletmelerini Google Maps\'ten bul, e-posta ve telefonlarıyla CRM\'e kaydet.')">
           <strong>Yerel İşletme Bul</strong>
           <span>Holmesburg ve çevresinde gerçek Google Maps taraması yap</span>
         </button>
@@ -434,7 +434,7 @@ async function runDiscover() {
   const konum = document.getElementById("d-loc").value.trim();
   if (!kategori) return;
   const el = document.getElementById("discover-results");
-  el.innerHTML = "<div class='meta'>Google Maps taranıyor...</div>";
+  el.innerHTML = "<div class='meta'>Google Maps ve web siteleri taranıyor...</div>";
   const d = await fetch("/api/discover", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ kategori, konum, adet: 12 })
@@ -446,6 +446,7 @@ async function runDiscover() {
       <div class="meta">${esc(b.category)} • ⭐ ${b.rating || "-"} (${b.reviews || 0})</div>
       <div class="meta" style="margin-top:4px;">${esc(b.address || "Adres yok")}</div>
       <div class="meta">${esc(b.phone || "Phone not publicly available.")}</div>
+      <div class="meta" style="color:#7DA2FF;margin-top:2px;">${esc(b.email || "E-posta bulunamadı")}</div>
       <div class="row" style="margin-top:10px;">
         <button class="btn-ghost" onclick='saveLead(${JSON.stringify(b).replace(/'/g,"&#39;")})'>CRM'e Kaydet</button>
         ${b.website ? `<a class="btn-ghost" style="text-decoration:none" href="${esc(b.website)}" target="_blank">Site</a>` : `<span class="meta">No website</span>`}
@@ -469,12 +470,13 @@ async function loadCrm() {
       <td><strong>${esc(l.name)}</strong><div class="meta">${esc(l.address)}</div></td>
       <td>${esc(l.category)}</td>
       <td>${esc(l.phone || "Yok")}</td>
+      <td>${l.email ? `<a href="mailto:${esc(l.email)}" style="color:#7DA2FF;text-decoration:none">${esc(l.email)}</a>` : `<span class="meta">Yok</span>`}</td>
       <td>⭐ ${l.rating || "-"} (${l.reviews || 0})</td>
       <td><span class="pill ok">${l.score}/100</span></td>
       <td>${esc(l.status)}</td>
       <td><button class="btn-ghost" onclick="delLead(${l.id})">Sil</button></td>
     </tr>
-  `).join("") || `<tr><td colspan="7" class="meta">Henüz kayıtlı işletme yok.</td></tr>`;
+  `).join("") || `<tr><td colspan="8" class="meta">Henüz kayıtlı işletme yok.</td></tr>`;
 }
 
 async function delLead(id) { await fetch("/api/leads/" + id, { method: "DELETE" }); loadCrm(); }
