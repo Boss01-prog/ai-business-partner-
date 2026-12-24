@@ -332,11 +332,16 @@ def execute_tool(sid, name, args):
 # ==============================================================================
 def llm_config():
     if env("GEMINI_API_KEY"):
+        model = env("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        if model.startswith("models/"):
+            model = model.removeprefix("models/")
+        if model == "gemini-2.5-flash":
+            model = "gemini-3.5-flash-lite"
         return {
             "provider": "gemini",
             "base": "https://generativelanguage.googleapis.com/v1beta/openai",
             "key": env("GEMINI_API_KEY"),
-            "model": env("GEMINI_MODEL", "gemini-2.5-flash"),
+            "model": model,
         }
     if env("OPENAI_API_KEY"):
         return {
