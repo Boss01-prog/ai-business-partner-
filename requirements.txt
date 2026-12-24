@@ -1,4 +1,5 @@
 flask
-google-genai
+requests
+beautifulsoup4
 gunicorn
 python-dotenv
