@@ -46,6 +46,7 @@
     .composer:focus-within { border-color: var(--accent); }
     textarea { flex: 1; background: transparent; border: 0; outline: 0; color: var(--text); font: inherit; resize: none; max-height: 150px; }
     .btn { background: var(--accent); color: #fff; border: 0; padding: 8px 14px; border-radius: 8px; font-weight: 600; font-size: 13px; cursor: pointer; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-ghost { background: var(--elev); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
 
     /* Sections */
@@ -232,8 +233,34 @@ async function sendStream() {
   aEl.appendChild(toolsEl);
   aEl.appendChild(textEl);
   box.appendChild(aEl);
+
   const sc = document.getElementById("chat-scroll");
   sc.scrollTop = sc.scrollHeight;
+
+  // Doğal kelime kelime yazım kuyruğu
+  let queue = [];
+  let writing = false;
+  let started = false;
+  let streamDone = false;
+
+  const flushQueue = () => new Promise(resolve => {
+    if (writing) return resolve();
+    writing = true;
+    const step = () => {
+      if (queue.length > 0) {
+        if (!started) { textEl.textContent = ""; started = true; }
+        // Çok uzun yanıtlarda hızlan, kısa yanıtlarda doğal kal
+        const take = queue.length > 180 ? 6 : (queue.length > 60 ? 3 : 1);
+        textEl.textContent += queue.splice(0, take).join("");
+        sc.scrollTop = sc.scrollHeight;
+        setTimeout(step, 18);
+      } else {
+        writing = false;
+        resolve();
+      }
+    };
+    step();
+  });
 
   try {
     const res = await fetch("/api/chat/stream", {
@@ -243,27 +270,38 @@ async function sendStream() {
     });
     const reader = res.body.getReader();
     const dec = new TextDecoder();
-    let buf = "", started = false;
+    let buf = "";
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       buf += dec.decode(value, { stream: true });
       const parts = buf.split("\n\n");
       buf = parts.pop();
+
       for (const p of parts) {
         if (!p.startsWith("data: ")) continue;
         const ev = JSON.parse(p.slice(6));
-        if (ev.type === "meta") currentConv = ev.conv_id;
-        else if (ev.type === "tool") {
-          if (ev.status === "running") toolsEl.innerHTML += `<span class="tool-chip">${esc(ev.name)} çalışıyor...</span>`;
+        if (ev.type === "meta") {
+          currentConv = ev.conv_id;
+        } else if (ev.type === "tool") {
+          if (ev.status === "running") {
+            toolsEl.innerHTML += `<span class="tool-chip">${esc(ev.name)} çalışıyor...</span>`;
+          }
         } else if (ev.type === "chunk") {
-          if (!started) { textEl.textContent = ""; started = true; }
-          textEl.textContent += ev.text;
-          sc.scrollTop = sc.scrollHeight;
+          // Gelen metni kelime/boşluk bazında bölüp kuyruğa ekle
+          const tokens = ev.text.match(/\S+\s*|\s+/g) || [ev.text];
+          queue.push(...tokens);
+          flushQueue();
         } else if (ev.type === "error") {
           textEl.textContent = ev.message;
         }
       }
+    }
+    streamDone = true;
+    // Kuyrukta kalan kelimelerin bitmesini bekle
+    while (queue.length > 0 || writing) {
+      await new Promise(r => setTimeout(r, 40));
     }
     loadConvs();
   } catch (e) {
