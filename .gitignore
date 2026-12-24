@@ -1,4 +1,7 @@
 .env
 __pycache__/
 *.pyc
-leads_data.json
+partner_data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
