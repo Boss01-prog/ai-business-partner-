@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Ultimate AI Business Partner 2.0 — Holmesburg, PA (19136)"""
+"""Ultimate AI Business Partner 2.0 — UTF-8 Guaranteed Edition"""
 import contextlib
 import hmac
 import ipaddress
@@ -22,11 +22,9 @@ from flask import Flask, Response, jsonify, render_template, request, stream_wit
 load_dotenv()
 
 app = Flask(__name__)
+app.config["JSON_AS_ASCII"] = False
 
 
-# ==============================================================================
-# AYARLAR & GÜVENLİK
-# ==============================================================================
 def env(name, default=""):
     return (os.getenv(name) or default).strip()
 
@@ -46,7 +44,7 @@ def check_auth():
     if not tok:
         return None
     provided = (request.headers.get("X-API-Token") or "").strip()
-    if not hmac.compare_digest(provided.encode(), tok.encode()):
+    if not hmac.compare_digest(provided.encode("utf-8"), tok.encode("utf-8")):
         return jsonify({"error": "Geçersiz veya eksik X-API-Token."}), 401
     return None
 
@@ -113,7 +111,7 @@ def normalize_domain(url):
 
 
 # ==============================================================================
-# VERİTABANI (SQLite: Çoklu Konuşma, Mesajlar, Hafıza, CRM Leads, Ayarlar)
+# VERİTABANI (SQLite UTF-8)
 # ==============================================================================
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conv(
@@ -177,6 +175,7 @@ def get_db():
         first = path not in _db_inited
         _db_inited.add(path)
     con = sqlite3.connect(path, timeout=20)
+    con.execute('PRAGMA encoding = "UTF-8"')
     try:
         if first:
             con.execute("PRAGMA journal_mode=WAL")
@@ -216,9 +215,6 @@ def set_setting(key, value):
     db_exec("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, str(value)))
 
 
-# ==============================================================================
-# ARAÇLAR (SerpAPI Google Maps, Serper Web, Sayfa Oku, CRM, Hafıza)
-# ==============================================================================
 def calc_priority(score):
     if score >= 80:
         return "High Priority"
@@ -229,11 +225,13 @@ def calc_priority(score):
     return "Low Priority"
 
 
+# ==============================================================================
+# ARAÇLAR
+# ==============================================================================
 def tool_harita_ara(args):
-    """SerpAPI Google Maps engine ile gerçek yerel işletme araması."""
     api_key = env("SERPAPI_KEY")
     if not api_key:
-        return {"hata": "SERPAPI_KEY tanımlı değil. Render Environment Variables'a SERPAPI_KEY ekleyin."}
+        return {"hata": "SERPAPI_KEY tanımlı değil."}
     category = str(args.get("kategori") or args.get("sorgu") or "").strip()
     location = str(args.get("konum") or get_setting("location", "Holmesburg, Philadelphia, PA 19136")).strip()
     limit = max(1, min(20, int(args.get("adet") or 10)))
@@ -245,7 +243,8 @@ def tool_harita_ara(args):
             timeout=18,
         )
         r.raise_for_status()
-        local_results = r.json().get("local_results") or []
+        payload = json.loads(r.content.decode("utf-8", errors="replace"))
+        local_results = payload.get("local_results") or []
         businesses = []
         for item in local_results[:limit]:
             businesses.append({
@@ -274,12 +273,13 @@ def tool_web_ara(args):
     try:
         r = requests.post(
             "https://google.serper.dev/search",
-            headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
-            json={"q": query, "num": min(8, int(args.get("adet") or 6))},
+            headers={"X-API-KEY": serper_key, "Content-Type": "application/json; charset=utf-8"},
+            data=json.dumps({"q": query, "num": min(8, int(args.get("adet") or 6))}, ensure_ascii=False).encode("utf-8"),
             timeout=10,
         )
         r.raise_for_status()
-        organic = r.json().get("organic") or []
+        payload = json.loads(r.content.decode("utf-8", errors="replace"))
+        organic = payload.get("organic") or []
         return {
             "sorgu": query,
             "sonuclar": [
@@ -308,7 +308,6 @@ def tool_sayfa_oku(args):
 
 
 def upsert_lead(args):
-    """Duplikasyon kontrollü CRM kayıt/güncelleme."""
     name = str(args.get("name") or "").strip()
     if not name:
         return {"hata": "İşletme adı gerekli."}
@@ -419,9 +418,9 @@ TOOLS_DEF = [
         "parameters": {
             "type": "object",
             "properties": {
-                "kategori": {"type": "string", "description": "Örn: car wash, auto detailing, gym, restaurant, beauty salon"},
-                "konum": {"type": "string", "description": "Örn: Holmesburg, Philadelphia, PA 19136"},
-                "adet": {"type": "integer", "description": "1-20 arası"},
+                "kategori": {"type": "string"},
+                "konum": {"type": "string"},
+                "adet": {"type": "integer"},
             },
             "required": ["kategori"],
         },
@@ -500,7 +499,7 @@ def execute_tool(name, args):
 
 
 # ==============================================================================
-# MODÜLER SAĞLAYICI YÖNETİMİ (Gemini + OpenAI Fallback + Retry)
+# SAĞLAYICI & SAF UTF-8 İSTEK/YANIT
 # ==============================================================================
 def get_provider_chain():
     chain = []
@@ -540,20 +539,25 @@ def call_llm_with_retry(cfg, messages, system_prompt, tools=True):
         body["tools"] = [{"type": "function", "function": t} for t in TOOLS_DEF]
         body["tool_choice"] = "auto"
 
+    payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     last_err = None
     for attempt in range(3):
         try:
             r = requests.post(
                 cfg["base"].rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
-                json=body,
+                headers={
+                    "Authorization": f"Bearer {cfg['key']}",
+                    "Content-Type": "application/json; charset=utf-8",
+                },
+                data=payload_bytes,
                 timeout=55,
             )
             if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
                 time.sleep(1.2 * (attempt + 1))
                 continue
             r.raise_for_status()
-            return r.json()["choices"][0]["message"]
+            parsed = json.loads(r.content.decode("utf-8", errors="replace"))
+            return parsed["choices"][0]["message"]
         except requests.RequestException as e:
             last_err = e
             if attempt < 2:
@@ -562,23 +566,30 @@ def call_llm_with_retry(cfg, messages, system_prompt, tools=True):
 
 
 def stream_llm_text(cfg, messages, system_prompt):
-    """Gerçek SSE streaming yanıt akışı."""
     body = {
         "model": cfg["model"],
         "messages": [{"role": "system", "content": system_prompt}] + messages,
         "temperature": 0.45,
         "stream": True,
     }
+    payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     r = requests.post(
         cfg["base"].rstrip("/") + "/chat/completions",
-        headers={"Authorization": f"Bearer {cfg['key']}", "Content-Type": "application/json"},
-        json=body,
+        headers={
+            "Authorization": f"Bearer {cfg['key']}",
+            "Content-Type": "application/json; charset=utf-8",
+        },
+        data=payload_bytes,
         stream=True,
         timeout=60,
     )
     r.raise_for_status()
-    for line in r.iter_lines(decode_unicode=True):
-        if not line or not line.startswith("data: "):
+    r.encoding = "utf-8"
+    for raw_line in r.iter_lines(decode_unicode=False):
+        if not raw_line:
+            continue
+        line = raw_line.decode("utf-8", errors="replace")
+        if not line.startswith("data: "):
             continue
         data = line[6:].strip()
         if data == "[DONE]":
@@ -592,34 +603,29 @@ def stream_llm_text(cfg, messages, system_prompt):
             continue
 
 
-# ==============================================================================
-# SİSTEM İSTEMİ (AI BUSINESS PARTNER 2.0)
-# ==============================================================================
 def build_system_prompt():
     loc = get_setting("location", "Holmesburg, Philadelphia, PA 19136")
     radius = get_setting("radius_miles", "10")
     mems = db_query("SELECT category, text FROM mem WHERE status='confirmed' ORDER BY id DESC LIMIT 12")
     mem_block = "\n".join(f"- [{m[0]}] {m[1]}" for m in mems) if mems else "Henüz kayıtlı not yok."
 
-    return f"""Sen ULTIMATE AI BUSINESS PARTNER 2.0'sın: Benim kişisel AI İş Ortağım, Stratejik İş Danışmanım, Yerel Pazar Araştırmacım, Satış İstihbaratı Asistanım ve Yaratıcı Reklam Yönetmenim.
+    return f"""Sen benim kişisel AI İş Ortağımsın. Stratejik iş danışmanı, yerel pazar araştırmacısı ve yaratıcı reklam yönetmeni gibi düşün.
 
 İŞ MODELİ:
-- Claude AI ile yaratıcı strateji ve prompt üretip, Higgsfield AI ile ticari kalitede görsel/video reklamlar hazırlıyorum.
-- Hedef: Sıradan AI görüntüsü değil, profesyonel ticari reklam prodüksiyonu satmak.
-- Ödeme sistemlerim hazır; paket satışı ve aylık abonelik (recurring) odaklı büyüyoruz.
+- Claude AI ile yaratıcı strateji ve prompt yazıp, Higgsfield AI ile ticari düzeyde görsel/video reklamlar üretiyorum.
+- Yerel işletmelere özel reklam paketleri ve aylık abonelikler satıyorum. Ödeme sistemim hazır.
 
 HEDEF PAZAR:
 - Konum: {loc} (Arama yarıçapı: {radius} mil).
 
-DAVRANIŞ:
-- Benimle doğal, zeki, kendinden emin ve samimi bir Türkçe ile konuş. Robotik müşteri hizmetleri kalıplarından ("Elbette, size yardımcı olmaktan memnuniyet duyarım") kaçın.
-- Her fikrime körü körüne katılma; zayıf fikirleri eleştir, kârlılık ve risk açısından daha iyi alternatif öner.
-- ABD'deki işletmelere gidecek DM, e-posta ve yüz yüze pitch metinlerini doğal Amerikan İngilizcesi ile yaz; gerektiğinde Türkçe açıkla.
-- Eksik telefon, e-posta, sahip bilgisi veya sosyal medya verisi asla uydurma.
-- Kullanıcı "Holmesburg'daki oto yıkamaları bul ve CRM'e kaydet" gibi bir şey istediğinde mutlaka `harita_ara` aracını çağır, gelen gerçek sonuçları değerlendirip 100 üzerinden puanla ve `lead_kaydet` ile CRM'e ekle.
-
-100 PUANLIK SKORLAMA:
-Görsel fırsat (25) + Ticari potansiyel (20) + Sosyal medya (15) + Sektör uygunluğu (15) + Karar vericiye erişim (10) + Aylık içerik (10) + Coğrafi yakınlık (5).
+YAZIM VE KİŞİLİK KURALLARI:
+- Doğal, net ve zeki Türkçe konuş. "Elbette!", "Tabii ki!", "Size yardımcı olmaktan memnuniyet duyarım", "Harika bir soru!" gibi robotik kalıpları kullanma.
+- Selam verildiğinde kısa ve doğal karşılık ver.
+- Her fikrime körü körüne katılma; zayıf fikirleri gerekçeli olarak eleştir.
+- Gereksiz abartılı savaş/fetih metaforları ("hangi cephede savaşıyoruz", "ciroları patlatmak") kullanma; sakin, profesyonel ve güven veren bir iş ortağı dili kullan.
+- Yanıtlarını temiz Markdown (### başlık, **kalın**, listeler, tablolar) ile yapılandır.
+- ABD'deki işletmelere yönelik DM/e-posta metinlerini doğal Amerikan İngilizcesi ile yaz.
+- Eksik telefon, adres, web sitesi veya puan bilgisini asla uydurma.
 
 KALICI HAFIZA:
 {mem_block}
@@ -632,7 +638,8 @@ Tarih: {time.strftime('%d.%m.%Y %H:%M')}"""
 # ==============================================================================
 @app.route("/")
 def home():
-    return render_template("index.html")
+    resp = Response(render_template("index.html"), mimetype="text/html; charset=utf-8")
+    return resp
 
 
 @app.route("/api/health")
@@ -642,10 +649,8 @@ def api_health():
         "ok": True,
         "provider": chain[0]["provider"] if chain else None,
         "model": chain[0]["model"] if chain else None,
-        "fallback_available": len(chain) > 1,
         "serpapi_enabled": bool(env("SERPAPI_KEY")),
         "serper_enabled": bool(env("SERPER_API_KEY")),
-        "auth_required": bool(access_token()),
         "location": get_setting("location"),
         "radius_miles": get_setting("radius_miles"),
     })
@@ -685,9 +690,9 @@ def api_chat_stream():
         return err
     chain = get_provider_chain()
     if not chain:
-        return jsonify({"error": "Hiçbir AI sağlayıcı yapılandırılmadı (GEMINI_API_KEY veya OPENAI_API_KEY)."}), 503
+        return jsonify({"error": "Hiçbir AI sağlayıcı yapılandırılmadı."}), 503
 
-    data = request.get_json(silent=True) or {}
+    data = json.loads(request.get_data(as_text=True) or "{}")
     user_msg = str(data.get("message") or "").strip()
     if not user_msg:
         return jsonify({"error": "Mesaj boş."}), 400
@@ -705,13 +710,15 @@ def api_chat_stream():
     messages = [{"role": r[0], "content": r[1]} for r in hist_rows]
     system_prompt = build_system_prompt()
 
+    def sse(obj):
+        return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+
     def generate():
-        yield f"data: {json.dumps({'type': 'meta', 'conv_id': conv_id})}\n\n"
+        yield sse({"type": "meta", "conv_id": conv_id})
         cfg = chain[0]
         steps = []
         used_provider = f"{cfg['provider']}:{cfg['model']}"
         try:
-            # 1) Araç çağırma kontrolü (harita_ara, lead_kaydet vb.)
             work_msgs = list(messages)
             for _ in range(4):
                 msg = call_llm_with_retry(cfg, work_msgs, system_prompt, tools=True)
@@ -719,13 +726,12 @@ def api_chat_stream():
                 if not tool_calls:
                     final_text = (msg.get("content") or "").strip()
                     if final_text:
-                        # Eğer araç kullanılmadıysa doğrudan gerçek streaming yapabilirdik; araç kullanıldıysa hızlıca parçalayarak gönder.
                         db_exec(
                             "INSERT INTO msg(conv_id, role, content, meta, ts) VALUES(?,?,?,?,?)",
-                            (conv_id, "assistant", final_text, json.dumps({"steps": steps, "provider": used_provider}), time.time()),
+                            (conv_id, "assistant", final_text, json.dumps({"steps": steps, "provider": used_provider}, ensure_ascii=False), time.time()),
                         )
-                        yield f"data: {json.dumps({'type': 'chunk', 'text': final_text})}\n\n"
-                        yield f"data: {json.dumps({'type': 'done', 'steps': steps, 'provider': used_provider})}\n\n"
+                        yield sse({"type": "chunk", "text": final_text})
+                        yield sse({"type": "done", "steps": steps, "provider": used_provider})
                         return
                     break
 
@@ -737,30 +743,33 @@ def api_chat_stream():
                         t_args = json.loads(fn.get("arguments") or "{}")
                     except Exception:
                         t_args = {}
-                    yield f"data: {json.dumps({'type': 'tool', 'name': t_name, 'status': 'running'})}\n\n"
+                    yield sse({"type": "tool", "name": t_name, "status": "running"})
                     res = execute_tool(t_name, t_args)
                     steps.append(t_name)
-                    yield f"data: {json.dumps({'type': 'tool', 'name': t_name, 'status': 'done'})}\n\n"
+                    yield sse({"type": "tool", "name": t_name, "status": "done"})
                     work_msgs.append({
                         "role": "tool",
                         "tool_call_id": tc.get("id", uuid.uuid4().hex),
                         "content": json.dumps(res, ensure_ascii=False)[:4500],
                     })
 
-            # Fallback streaming
             full = ""
             for chunk in stream_llm_text(cfg, work_msgs, system_prompt):
                 full += chunk
-                yield f"data: {json.dumps({'type': 'chunk', 'text': chunk})}\n\n"
+                yield sse({"type": "chunk", "text": chunk})
             db_exec(
                 "INSERT INTO msg(conv_id, role, content, meta, ts) VALUES(?,?,?,?,?)",
-                (conv_id, "assistant", full, json.dumps({"steps": steps, "provider": used_provider}), time.time()),
+                (conv_id, "assistant", full, json.dumps({"steps": steps, "provider": used_provider}, ensure_ascii=False), time.time()),
             )
-            yield f"data: {json.dumps({'type': 'done', 'steps': steps, 'provider': used_provider})}\n\n"
+            yield sse({"type": "done", "steps": steps, "provider": used_provider})
         except Exception as e:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'Sağlayıcı geçici hata verdi: {str(e)[:140]}'})}\n\n"
+            yield sse({"type": "error", "message": f"Sağlayıcı geçici hata verdi: {str(e)[:140]}"})
 
-    return Response(stream_with_context(generate()), mimetype="text/event-stream")
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.route("/api/leads", methods=["GET", "POST"])
@@ -798,8 +807,7 @@ def api_discover():
     err = check_auth()
     if err:
         return err
-    d = request.get_json(silent=True) or {}
-    return jsonify(tool_harita_ara(d))
+    return jsonify(tool_harita_ara(request.get_json(silent=True) or {}))
 
 
 @app.route("/api/analytics")
@@ -814,10 +822,7 @@ def api_analytics():
     pipeline = db_query("SELECT COALESCE(SUM(deal_value),0) FROM leads WHERE status!='Lost'", one=True)[0]
     cats = db_query("SELECT category, COUNT(*) FROM leads GROUP BY category ORDER BY COUNT(*) DESC LIMIT 6")
     return jsonify({
-        "total": total,
-        "high_priority": high,
-        "contacted": contacted,
-        "won": won,
+        "total": total, "high_priority": high, "contacted": contacted, "won": won,
         "conversion_rate": round((won / contacted * 100), 1) if contacted else 0,
         "pipeline_value": pipeline,
         "categories": [{"name": c[0] or "Diğer", "count": c[1]} for c in cats],
