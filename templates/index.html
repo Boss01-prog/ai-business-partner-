@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Business Partner — Holmesburg / PA</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: #0a0a0a; color: #ededed; display: flex; flex-direction: column; height: 100vh; }
+
+        header {
+            padding: 14px 24px;
+            background: #111111;
+            border-bottom: 1px solid #222;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .brand { display: flex; align-items: center; gap: 10px; }
+        .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: 0.4px; }
+        .badge { font-size: 11px; color: #a1a1aa; background: #1c1c1e; border: 1px solid #2c2c2e; padding: 3px 8px; border-radius: 99px; }
+
+        .nav-tabs { display: flex; gap: 8px; }
+        .tab-btn {
+            background: transparent; color: #888; border: 1px solid transparent;
+            padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 500;
+        }
+        .tab-btn.active { background: #1f1f1f; color: #fff; border-color: #333; }
+        .reset-btn { background: #1c1c1e; color: #aaa; border: 1px solid #2c2c2e; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+        .reset-btn:hover { color: #fff; background: #262626; }
+
+        .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
+        .view.active { display: flex; }
+
+        /* Chat View */
+        #chat-box { flex: 1; overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; max-width: 920px; width: 100%; margin: 0 auto; }
+        .msg { max-width: 82%; padding: 13px 16px; border-radius: 10px; line-height: 1.55; font-size: 14px; white-space: pre-wrap; }
+        .user { align-self: flex-end; background: #242426; color: #fff; border: 1px solid #333; }
+        .bot { align-self: flex-start; background: #141414; border: 1px solid #242424; color: #e4e4e7; }
+        .typing { font-size: 12px; color: #71717a; font-style: italic; align-self: flex-start; }
+
+        #input-area {
+            padding: 16px 24px; background: #111111; border-top: 1px solid #222;
+            display: flex; gap: 10px; max-width: 920px; width: 100%; margin: 0 auto;
+        }
+        input, select, textarea {
+            background: #1a1a1c; border: 1px solid #2e2e30; color: #fff;
+            padding: 11px 14px; border-radius: 8px; outline: none; font-size: 14px;
+        }
+        input:focus, select:focus, textarea:focus { border-color: #555; }
+        #user-input { flex: 1; }
+        .send-btn { background: #fff; color: #000; border: none; padding: 0 20px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px; }
+        .send-btn:hover { background: #d4d4d8; }
+
+        /* CRM View */
+        .crm-container { max-width: 980px; width: 100%; margin: 0 auto; padding: 24px; overflow-y: auto; flex: 1; }
+        .crm-form {
+            background: #141414; border: 1px solid #242424; padding: 16px; border-radius: 10px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 24px;
+        }
+        .crm-form textarea { grid-column: 1 / -1; min-height: 60px; resize: vertical; }
+        .lead-list { display: flex; flex-direction: column; gap: 12px; }
+        .lead-card {
+            background: #141414; border: 1px solid #242424; border-radius: 10px; padding: 16px;
+            display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+        }
+        .lead-meta { font-size: 12px; color: #a1a1aa; margin-top: 4px; }
+        .score-pill { background: #262626; color: #fff; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+        .del-btn { background: transparent; color: #ef4444; border: 1px solid #3f1d1d; padding: 4px 8px; border-radius: 6px; cursor: pointer; font-size: 11px; margin-left: 8px; }
+        .del-btn:hover { background: #2a1212; }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="brand">
+            <h1>AI Business Partner</h1>
+            <span class="badge">Holmesburg, PA • 19136</span>
+        </div>
+        <div class="nav-tabs">
+            <button class="tab-btn active" onclick="switchTab('chat', this)">AI Asistan</button>
+            <button class="tab-btn" onclick="switchTab('crm', this)">Lead CRM</button>
+            <button class="reset-btn" onclick="resetChat()">Sohbeti Sıfırla</button>
+        </div>
+    </header>
+
+    <!-- AI Chat View -->
+    <section id="chat-view" class="view active">
+        <div id="chat-box">
+            <div class="msg bot">Selam! Ben senin AI İş Ortağın.
+Hedef bölgemiz: Holmesburg, Philadelphia (PA 19136) ve çevresi.
+
+Bana bir işletme adı/sektörü yazabilir, 100 üzerinden puanlatabilir, Claude + Higgsfield için reklam konsepti ürettirebilir veya doğal Amerikan İngilizcesiyle soğuk mesaj (DM / e-posta / yüz yüze pitch) hazırlatabilirsin. Bugün ne üzerinde çalışıyoruz?</div>
+        </div>
+        <div id="input-area">
+            <input type="text" id="user-input" placeholder="Mesajını yaz (örn: Holmesburg'daki bir oto yıkama için konsept ve İngilizce DM yaz)..." onkeypress="if(event.key==='Enter') sendMessage()">
+            <button class="send-btn" onclick="sendMessage()">Gönder</button>
+        </div>
+    </section>
+
+    <!-- CRM View -->
+    <section id="crm-view" class="view">
+        <div class="crm-container">
+            <div class="crm-form">
+                <input type="text" id="lead-name" placeholder="İşletme Adı">
+                <input type="text" id="lead-category" placeholder="Sektör (Gym, Cafe, Car Wash...)">
+                <input type="text" id="lead-location" value="Holmesburg, PA" placeholder="Konum">
+                <input type="number" id="lead-score" placeholder="Puan (0-100)" min="0" max="100">
+                <select id="lead-status">
+                    <option value="New Prospect">New Prospect</option>
+                    <option value="Researched">Researched</option>
+                    <option value="High Priority">High Priority</option>
+                    <option value="Creative Concept Prepared">Creative Concept Prepared</option>
+                    <option value="Contacted">Contacted</option>
+                    <option value="Interested">Interested</option>
+                    <option value="Meeting Scheduled">Meeting Scheduled</option>
+                    <option value="Offer Sent">Offer Sent</option>
+                    <option value="Won">Won</option>
+                    <option value="Lost">Lost</option>
+                </select>
+                <textarea id="lead-notes" placeholder="Görsel zayıflıkları, iletişim notları veya önerilen paket..."></textarea>
+                <button class="send-btn" style="padding: 10px 16px;" onclick="addLead()">Lead Ekle</button>
+            </div>
+            <div id="lead-list" class="lead-list"></div>
+        </div>
+    </section>
+
+    <script>
+        function switchTab(tab, btn) {
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+            document.getElementById(tab + '-view').classList.add('active');
+            if (tab === 'crm') loadLeads();
+        }
+
+        const chatBox = document.getElementById("chat-box");
+        const input = document.getElementById("user-input");
+
+        function appendMessage(text, sender) {
+            const div = document.createElement("div");
+            div.className = "msg " + sender;
+            div.textContent = text;
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        async function sendMessage() {
+            const text = input.value.trim();
+            if (!text) return;
+            appendMessage(text, "user");
+            input.value = "";
+
+            const typing = document.createElement("div");
+            typing.className = "typing";
+            typing.textContent = "Analiz ediliyor...";
+            chatBox.appendChild(typing);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            try {
+                const res = await fetch("/chat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ message: text })
+                });
+                const data = await res.json();
+                typing.remove();
+                appendMessage(data.reply, "bot");
+            } catch (err) {
+                typing.remove();
+                appendMessage("Bağlantı hatası oluştu.", "bot");
+            }
+        }
+
+        async function resetChat() {
+            await fetch("/reset", { method: "POST" });
+            chatBox.innerHTML = '<div class="msg bot">Sohbet sıfırlandı. Yeni bir strateji veya müşteri üzerine konuşabiliriz.</div>';
+        }
+
+        async function loadLeads() {
+            const res = await fetch("/api/leads");
+            const leads = await res.json();
+            const list = document.getElementById("lead-list");
+            if (!leads.length) {
+                list.innerHTML = '<div style="color:#71717a;font-size:13px;">Henüz kayıtlı işletme yok. Yukarıdan ekleyebilirsin.</div>';
+                return;
+            }
+            list.innerHTML = leads.map(l => `
+                <div class="lead-card">
+                    <div>
+                        <strong>${escapeHtml(l.name)}</strong>
+                        <div class="lead-meta">${escapeHtml(l.category)} • ${escapeHtml(l.location)} • Durum: ${escapeHtml(l.status)}</div>
+                        ${l.notes ? `<div class="lead-meta" style="color:#d4d4d8;margin-top:8px;">${escapeHtml(l.notes)}</div>` : ''}
+                    </div>
+                    <div style="display:flex;align-items:center;">
+                        <span class="score-pill">${l.score}/100</span>
+                        <button class="del-btn" onclick="deleteLead(${l.id})">Sil</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        async function addLead() {
+            const name = document.getElementById("lead-name").value.trim();
+            if (!name) return alert("İşletme adı girin.");
+            await fetch("/api/leads", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    name,
+                    category: document.getElementById("lead-category").value,
+                    location: document.getElementById("lead-location").value,
+                    score: document.getElementById("lead-score").value,
+                    status: document.getElementById("lead-status").value,
+                    notes: document.getElementById("lead-notes").value
+                })
+            });
+            document.getElementById("lead-name").value = "";
+            document.getElementById("lead-category").value = "";
+            document.getElementById("lead-score").value = "";
+            document.getElementById("lead-notes").value = "";
+            loadLeads();
+        }
+
+        async function deleteLead(id) {
+            await fetch(`/api/leads/${id}`, { method: "DELETE" });
+            loadLeads();
+        }
+
+        function escapeHtml(str) {
+            return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+        }
+    </script>
+</body>
+</html>
