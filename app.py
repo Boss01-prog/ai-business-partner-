@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Ultimate AI Business Partner 2.0 — UTF-8 Guaranteed Edition"""
+"""Ultimate AI Business Partner 2.0 — UTF-8 + Email Discovery Edition"""
 import contextlib
 import hmac
 import ipaddress
@@ -23,6 +23,9 @@ load_dotenv()
 
 app = Flask(__name__)
 app.config["JSON_AS_ASCII"] = False
+
+EMAIL_REGEX = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
+IGNORED_EMAIL_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js", ".woff")
 
 
 def env(name, default=""):
@@ -99,6 +102,35 @@ def safe_get(url, timeout=10, max_bytes=1_000_000):
         finally:
             r.close()
     raise ValueError("Çok fazla yönlendirme.")
+
+
+def extract_emails_from_html(html_text):
+    found = []
+    seen = set()
+    for m in EMAIL_REGEX.findall(html_text or ""):
+        e = m.strip().lower()
+        if e.endswith(IGNORED_EMAIL_EXT):
+            continue
+        if any(bad in e for bad in ("example.com", "sentry.io", "wixpress.com", "domain.com", "email.com")):
+            continue
+        if e not in seen:
+            seen.add(e)
+            found.append(e)
+    return found[:5]
+
+
+def quick_find_email(website_url):
+    if not website_url:
+        return ""
+    try:
+        code, _, body = safe_get(website_url, timeout=3.5, max_bytes=300_000)
+        if code >= 400:
+            return ""
+        html = body.decode("utf-8", errors="replace")
+        emails = extract_emails_from_html(html)
+        return emails[0] if emails else ""
+    except Exception:
+        return ""
 
 
 def normalize_domain(url):
@@ -247,13 +279,16 @@ def tool_harita_ara(args):
         local_results = payload.get("local_results") or []
         businesses = []
         for item in local_results[:limit]:
+            website = item.get("website", "")
+            email = quick_find_email(website) if website else ""
             businesses.append({
                 "place_id": item.get("place_id", ""),
                 "name": item.get("title", ""),
                 "category": item.get("type", category),
                 "address": item.get("address", ""),
                 "phone": item.get("phone", ""),
-                "website": item.get("website", ""),
+                "email": email,
+                "website": website,
                 "rating": float(item.get("rating") or 0),
                 "reviews": int(item.get("reviews") or 0),
                 "maps_url": item.get("links", {}).get("directions") or (
@@ -297,12 +332,14 @@ def tool_sayfa_oku(args):
         code, final_url, body = safe_get(url)
         if code >= 400:
             return {"http": code, "hata": "Sayfa okunamadı."}
-        soup = BeautifulSoup(body.decode("utf-8", "replace"), "html.parser")
+        raw_html = body.decode("utf-8", "replace")
+        emails = extract_emails_from_html(raw_html)
+        soup = BeautifulSoup(raw_html, "html.parser")
         for tag in soup(["script", "style", "noscript", "svg"]):
             tag.decompose()
         title = (soup.title.get_text(" ", strip=True) if soup.title else "")[:150]
         text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))[:4000]
-        return {"url": final_url, "http": code, "baslik": title, "ozet_metin": text}
+        return {"url": final_url, "http": code, "baslik": title, "emails": emails, "ozet_metin": text}
     except Exception as e:
         return {"hata": str(e)[:140]}
 
@@ -315,6 +352,7 @@ def upsert_lead(args):
     website = str(args.get("website") or "").strip()
     domain = normalize_domain(website)
     phone = str(args.get("phone") or "").strip()
+    email = str(args.get("email") or "").strip()
     score = max(0, min(100, int(args.get("score") or 0)))
     priority = calc_priority(score)
 
@@ -334,6 +372,7 @@ def upsert_lead(args):
         db_exec(
             """UPDATE leads SET
                 phone=COALESCE(NULLIF(?,''), phone),
+                email=COALESCE(NULLIF(?,''), email),
                 website=COALESCE(NULLIF(?,''), website),
                 domain=COALESCE(NULLIF(?,''), domain),
                 address=COALESCE(NULLIF(?,''), address),
@@ -345,14 +384,14 @@ def upsert_lead(args):
                 updated_at=?
                WHERE id=?""",
             (
-                phone, website, domain, str(args.get("address") or ""),
+                phone, email, website, domain, str(args.get("address") or ""),
                 float(args.get("rating") or 0), float(args.get("rating") or 0),
                 int(args.get("reviews") or 0), int(args.get("reviews") or 0),
                 score, score, score, priority,
                 str(args.get("notes") or ""), now, lid,
             ),
         )
-        return {"durum": "guncellendi", "id": lid, "name": name}
+        return {"durum": "guncellendi", "id": lid, "name": name, "email": email}
 
     lid = db_exec(
         """INSERT INTO leads(
@@ -366,7 +405,7 @@ def upsert_lead(args):
             str(args.get("address") or "").strip(),
             str(args.get("location") or get_setting("location", "Holmesburg, PA 19136")).strip(),
             phone,
-            str(args.get("email") or "").strip(),
+            email,
             website, domain,
             str(args.get("maps_url") or "").strip(),
             str(args.get("instagram") or "").strip(),
@@ -380,13 +419,13 @@ def upsert_lead(args):
             now, now,
         ),
     )
-    return {"durum": "kaydedildi", "id": lid, "name": name, "score": score, "priority": priority}
+    return {"durum": "kaydedildi", "id": lid, "name": name, "email": email, "score": score, "priority": priority}
 
 
 def tool_lead_listele(args):
     limit = max(1, min(50, int(args.get("limit") or 20)))
     rows = db_query(
-        "SELECT id, name, category, address, phone, website, rating, reviews, score, priority, status, notes FROM leads ORDER BY score DESC, id DESC LIMIT ?",
+        "SELECT id, name, category, address, phone, email, website, rating, reviews, score, priority, status, notes FROM leads ORDER BY score DESC, id DESC LIMIT ?",
         (limit,),
     )
     return {
@@ -394,8 +433,8 @@ def tool_lead_listele(args):
         "leads": [
             {
                 "id": r[0], "name": r[1], "category": r[2], "address": r[3],
-                "phone": r[4], "website": r[5], "rating": r[6], "reviews": r[7],
-                "score": r[8], "priority": r[9], "status": r[10], "notes": r[11],
+                "phone": r[4], "email": r[5], "website": r[6], "rating": r[7], "reviews": r[8],
+                "score": r[9], "priority": r[10], "status": r[11], "notes": r[12],
             }
             for r in rows
         ],
@@ -414,7 +453,7 @@ def tool_hafiza_kaydet(args):
 TOOLS_DEF = [
     {
         "name": "harita_ara",
-        "description": "SerpAPI Google Maps ile belirtilen şehir/mahalledeki gerçek yerel işletmeleri (isim, adres, telefon, Google puanı, yorum sayısı, web sitesi, place_id) bulur.",
+        "description": "SerpAPI Google Maps ile belirtilen şehir/mahalledeki gerçek yerel işletmeleri (isim, adres, telefon, e-posta, Google puanı, yorum sayısı, web sitesi, place_id) bulur.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -436,7 +475,7 @@ TOOLS_DEF = [
     },
     {
         "name": "sayfa_oku",
-        "description": "Bir işletmenin web sitesini okuyup hizmetlerini ve iletişim bilgilerini özetler.",
+        "description": "Bir işletmenin web sitesini okuyup hizmetlerini, iletişim bilgilerini ve e-posta adreslerini çıkarır.",
         "parameters": {
             "type": "object",
             "properties": {"url": {"type": "string"}},
@@ -454,6 +493,7 @@ TOOLS_DEF = [
                 "category": {"type": "string"},
                 "address": {"type": "string"},
                 "phone": {"type": "string"},
+                "email": {"type": "string"},
                 "website": {"type": "string"},
                 "maps_url": {"type": "string"},
                 "rating": {"type": "number"},
@@ -624,8 +664,8 @@ YAZIM VE KİŞİLİK KURALLARI:
 - Her fikrime körü körüne katılma; zayıf fikirleri gerekçeli olarak eleştir.
 - Gereksiz abartılı savaş/fetih metaforları ("hangi cephede savaşıyoruz", "ciroları patlatmak") kullanma; sakin, profesyonel ve güven veren bir iş ortağı dili kullan.
 - Yanıtlarını temiz Markdown (### başlık, **kalın**, listeler, tablolar) ile yapılandır.
+- İşletme bilgilerini paylaşırken bulunan **e-posta adreslerini (email)** de mutlaka belirt; bulunamadıysa uydurma, "E-posta bulunamadı" yaz.
 - ABD'deki işletmelere yönelik DM/e-posta metinlerini doğal Amerikan İngilizcesi ile yaz.
-- Eksik telefon, adres, web sitesi veya puan bilgisini asla uydurma.
 
 KALICI HAFIZA:
 {mem_block}
@@ -638,8 +678,7 @@ Tarih: {time.strftime('%d.%m.%Y %H:%M')}"""
 # ==============================================================================
 @app.route("/")
 def home():
-    resp = Response(render_template("index.html"), mimetype="text/html; charset=utf-8")
-    return resp
+    return Response(render_template("index.html"), mimetype="text/html; charset=utf-8")
 
 
 @app.route("/api/health")
