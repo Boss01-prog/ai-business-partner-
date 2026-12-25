@@ -34,6 +34,8 @@
     header { height: 54px; padding: 0 22px; border-bottom: 1px solid var(--border); background: var(--bg-2); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
     .pill { font-size: 11.5px; color: var(--muted); background: var(--elev); border: 1px solid var(--border); padding: 4px 10px; border-radius: 99px; }
     .pill.ok { color: var(--ok); border-color: rgba(16,185,129,0.35); }
+    .pill.warn { color: var(--warn); border-color: rgba(245,158,11,0.35); }
+    .pill.bad { color: var(--bad); border-color: rgba(239,68,68,0.35); }
 
     .view { display: none; flex: 1; flex-direction: column; overflow: hidden; }
     .view.active { display: flex; }
@@ -94,7 +96,7 @@
     .btn-ghost { background: var(--elev); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 8px; font-size: 12.5px; cursor: pointer; text-decoration: none; }
 
     /* Other Views */
-    .page { flex: 1; overflow-y: auto; padding: 24px; max-width: 1040px; width: 100%; margin: 0 auto; }
+    .page { flex: 1; overflow-y: auto; padding: 24px; max-width: 1120px; width: 100%; margin: 0 auto; }
     .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin-top: 14px; }
     .card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
     .card h4 { margin: 0 0 6px; font-size: 14px; }
@@ -106,10 +108,18 @@
     th { color: var(--muted); font-weight: 500; font-size: 12px; }
     .stat-num { font-size: 24px; font-weight: 700; margin-top: 4px; }
 
-    /* New: Geographic Map Module */
+    /* Geographic Map Module */
     .map-layout { display: grid; grid-template-columns: 1fr 300px; gap: 12px; height: calc(100vh - 148px); min-height: 460px; margin-top: 12px; }
     #cust-map { width: 100%; height: 100%; border-radius: 10px; border: 1px solid var(--border); background: #0d1117; }
     .map-panel { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+
+    /* New: Intelligence Center Tabs & Modal */
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin: 12px 0; }
+    .tab-btn { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 5px 11px; border-radius: 7px; font-size: 12px; cursor: pointer; }
+    .tab-btn.active { background: var(--accent-soft); color: #fff; border-color: rgba(79,124,255,0.45); }
+    .intel-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 9999; padding: 20px; }
+    .intel-modal.open { display: flex; }
+    .intel-sheet { background: var(--bg-2); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 900px; max-height: 88vh; overflow-y: auto; padding: 22px; }
     @media (max-width: 820px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } .suggest-grid { grid-template-columns: 1fr; } .map-layout { grid-template-columns: 1fr; height: auto; } #cust-map { height: 380px; } }
   </style>
 </head>
@@ -121,6 +131,7 @@
     <button class="nav-item active" onclick="showView('chat', this)">AI Asistan</button>
     <button class="nav-item" onclick="showView('discover', this)">Business Discovery</button>
     <button class="nav-item" onclick="showView('map', this)">Geographic Map</button>
+    <button class="nav-item" onclick="showView('intel', this)">Intelligence Center</button>
     <button class="nav-item" onclick="showView('crm', this)">Lead CRM</button>
     <button class="nav-item" onclick="showView('analytics', this)">Business Analytics</button>
     <button class="nav-item" onclick="showView('memory', this)">Memory Center</button>
@@ -162,7 +173,7 @@
       </div>
     </section>
 
-    <!-- NEW: GEOGRAPHIC CUSTOMER MAP -->
+    <!-- GEOGRAPHIC CUSTOMER MAP -->
     <section id="view-map" class="view">
       <div class="page" style="max-width:1280px;">
         <div class="row" style="justify-content:space-between;">
@@ -188,6 +199,26 @@
             <div class="meta">Detaylarını görmek için haritadaki bir işaretçiye tıkla.</div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- NEW: AI INTELLIGENCE CENTER 2.0 -->
+    <section id="view-intel" class="view">
+      <div class="page">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <h2 style="margin:0;">AI Intelligence Center 2.0</h2>
+            <div class="meta">Sosyal Medya Denetimi, Business Fit &amp; Creative Opportunity Skorlama ve Kişiselleştirilmiş Satış Stratejisi</div>
+          </div>
+          <div class="row">
+            <select id="intel-depth">
+              <option value="quick">Quick Scan</option>
+              <option value="standard" selected>Standard Intelligence</option>
+              <option value="deep">Deep Intelligence</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid-cards" id="intel-cards"></div>
       </div>
     </section>
 
@@ -233,6 +264,30 @@
   </div>
 </div>
 
+<!-- NEW: AI INTELLIGENCE REPORT MODAL -->
+<div class="intel-modal" id="intel-modal" onclick="if(event.target===this)closeIntelModal()">
+  <div class="intel-sheet">
+    <div class="row" style="justify-content:space-between;">
+      <div>
+        <h3 style="margin:0;" id="im-title">AI Intelligence Report</h3>
+        <div class="meta" id="im-sub"></div>
+      </div>
+      <button class="btn-ghost" onclick="closeIntelModal()">Kapat</button>
+    </div>
+    <div class="tabs" id="im-tabs">
+      <button class="tab-btn active" onclick="switchIntelTab('overview', this)">Overview</button>
+      <button class="tab-btn" onclick="switchIntelTab('social', this)">Social Media</button>
+      <button class="tab-btn" onclick="switchIntelTab('audit', this)">Content Audit</button>
+      <button class="tab-btn" onclick="switchIntelTab('cultural', this)">Cultural Intelligence</button>
+      <button class="tab-btn" onclick="switchIntelTab('competitors', this)">Competitors</button>
+      <button class="tab-btn" onclick="switchIntelTab('sales', this)">Sales Strategy</button>
+      <button class="tab-btn" onclick="switchIntelTab('creative', this)">Creative Concepts</button>
+      <button class="tab-btn" onclick="switchIntelTab('sources', this)">Sources</button>
+    </div>
+    <div id="im-body"></div>
+  </div>
+</div>
+
 <script>
 marked.setOptions({ breaks: true, gfm: true });
 let currentConv = null;
@@ -240,12 +295,17 @@ let leafletMap = null;
 let mapMarkersLayer = null;
 let mapCircleLayer = null;
 let cartoApiKey = "";
+let activeIntelReport = null;
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
 const TOOL_LABELS = {
   harita_ara: "Google Maps'te işletmeler ve e-postalar aranıyor",
   web_ara: "Web ve sosyal medya taranıyor",
   sayfa_oku: "Web sitesinden iletişim/e-posta çıkarılıyor",
+  sosyal_medya_tara: "Sosyal medya profilleri araştırılıyor",
+  yeni_isletme_ara: "Yeni açılan işletme duyuruları taranıyor",
+  isletme_analiz_et: "AI Intelligence Report ve skorlar üretiliyor",
+  rekabet_analizi: "Yakın rakipler karşılaştırılıyor",
   lead_kaydet: "Duplikasyon kontrolü ve CRM kaydı",
   lead_listele: "Mevcut CRM kayıtları kontrol ediliyor",
   harita_istatistik: "Coğrafi harita dağılımı inceleniyor",
@@ -263,6 +323,7 @@ function showView(id, btn) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById("view-" + id).classList.add("active");
   if (id === "map") { initMap(); loadMapLeads(); }
+  if (id === "intel") loadIntelCenter();
   if (id === "crm") loadCrm();
   if (id === "analytics") loadAnalytics();
   if (id === "memory") loadMem();
@@ -332,9 +393,166 @@ function showMapDetail(l) {
     <div class="meta"><strong>Telefon:</strong> ${esc(l.phone || "Yok")}</div>
     <div class="meta"><strong>E-posta:</strong> ${l.email ? `<a href="mailto:${esc(l.email)}" style="color:#7DA2FF">${esc(l.email)}</a>` : "Bulunamadı"}</div>
     <div class="row" style="margin-top:8px;">
+      <button class="btn" style="padding:5px 10px;font-size:12px;" onclick="openIntelReport(${l.id}, '${esc(l.name).replace(/'/g,"")}')">AI Rapor</button>
       ${l.maps_url ? `<a class="btn-ghost" href="${esc(l.maps_url)}" target="_blank">Google Maps</a>` : ""}
       ${l.website ? `<a class="btn-ghost" href="${esc(l.website)}" target="_blank">Web Sitesi</a>` : `<span class="meta">No website</span>`}
     </div>`;
+}
+
+/* NEW: INTELLIGENCE CENTER 2.0 */
+async function loadIntelCenter() {
+  const list = await fetch("/api/intelligence/reports").then(x => x.json());
+  const el = document.getElementById("intel-cards");
+  if (!list.length) {
+    el.innerHTML = `<div class="card" style="grid-column:1/-1;"><div class="meta">Henüz AI Intelligence Report üretilmemiş. Lead CRM sekmesindeki herhangi bir işletmede <strong>AI Rapor</strong> butonuna tıklayarak ilk analizi başlatabilirsin.</div></div>`;
+    return;
+  }
+  el.innerHTML = list.map(r => `
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h4 style="margin:0;">${esc(r.name)}</h4>
+        <span class="pill ${r.sales_priority_score>=80?'ok':(r.sales_priority_score>=60?'warn':'')}">${r.sales_priority_score}/100</span>
+      </div>
+      <div class="meta" style="margin-top:4px;">${esc(r.category)} • ${esc(r.priority_label)}</div>
+      <div class="meta" style="margin-top:6px;">
+        Fit: <strong>${r.business_fit_score}</strong> | Fırsat: <strong>${r.creative_opportunity_score}</strong>
+      </div>
+      <div class="meta" style="margin-top:4px;">IG: ${esc(r.instagram_status || "Unknown")}</div>
+      <div class="meta">Açılış: ${esc(r.opening_status || "Unknown")}</div>
+      <div class="row" style="margin-top:10px;">
+        <button class="btn-ghost" onclick="openIntelReport(${r.lead_id}, '${esc(r.name).replace(/'/g,"")}')">Raporu Aç</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function openIntelReport(leadId, leadName) {
+  const modal = document.getElementById("intel-modal");
+  modal.classList.add("open");
+  document.getElementById("im-title").textContent = leadName || "AI Intelligence Report";
+  document.getElementById("im-sub").textContent = "Rapor kontrol ediliyor...";
+  document.getElementById("im-body").innerHTML = `<div class="meta">Yükleniyor...</div>`;
+
+  const res = await fetch("/api/intelligence/report/" + leadId);
+  if (res.status === 404) {
+    document.getElementById("im-sub").textContent = "Bu işletme için henüz rapor oluşturulmadı.";
+    document.getElementById("im-body").innerHTML = `
+      <div class="card">
+        <p style="margin-top:0;">Sosyal medya taraması, içerik denetimi, kültürel pazar analizi, kişiselleştirilmiş satış stratejisi ve reklam konseptleri için analiz başlat:</p>
+        <div class="row">
+          <button class="btn" onclick="runIntelAnalysis(${leadId}, 'standard')">Standard Intelligence Başlat</button>
+          <button class="btn-ghost" onclick="runIntelAnalysis(${leadId}, 'deep')">Deep Intelligence (Rakipler Dahil)</button>
+        </div>
+      </div>`;
+    return;
+  }
+  const data = await res.json();
+  activeIntelReport = data.report;
+  document.getElementById("im-sub").textContent = `${activeIntelReport.analyzed_at || ""} • Güven: ${activeIntelReport.confidence || "Medium"} • Mod: ${activeIntelReport.scan_depth || "standard"}`;
+  switchIntelTab("overview", document.querySelector("#im-tabs .tab-btn"));
+}
+
+async function runIntelAnalysis(leadId, depth) {
+  const chosenDepth = depth || document.getElementById("intel-depth")?.value || "standard";
+  document.getElementById("im-sub").textContent = `Analiz çalışıyor (${chosenDepth})...`;
+  document.getElementById("im-body").innerHTML = `<div class="meta">Sosyal medya hesapları, web sitesi ve AI stratejisi oluşturuluyor. Bu işlem 10-20 saniye sürebilir...</div>`;
+  const data = await fetch("/api/intelligence/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ lead_id: leadId, depth: chosenDepth })
+  }).then(r => r.json());
+  if (data.hata) {
+    document.getElementById("im-body").innerHTML = `<p style="color:var(--bad)">${esc(data.hata)}</p>`;
+    return;
+  }
+  activeIntelReport = data;
+  document.getElementById("im-sub").textContent = `${data.analyzed_at || ""} • Güven: ${data.confidence || "Medium"} • Mod: ${data.scan_depth}`;
+  switchIntelTab("overview", document.querySelector("#im-tabs .tab-btn"));
+  loadCrm();
+}
+
+function closeIntelModal() { document.getElementById("intel-modal").classList.remove("open"); }
+
+function switchIntelTab(tab, btn) {
+  if (!activeIntelReport) return;
+  document.querySelectorAll("#im-tabs .tab-btn").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  const r = activeIntelReport;
+  const s = r.scores || {};
+  const b = document.getElementById("im-body");
+
+  if (tab === "overview") {
+    b.innerHTML = `
+      <div class="grid-cards" style="margin-top:0;">
+        <div class="card"><div class="meta">Overall Sales Priority</div><div class="stat-num" style="color:var(--ok)">${s.sales_priority_score}/100</div><div class="meta">${esc(s.priority_label)}</div></div>
+        <div class="card"><div class="meta">Business Fit Score</div><div class="stat-num">${s.business_fit_score}/100</div></div>
+        <div class="card"><div class="meta">Creative Opportunity</div><div class="stat-num" style="color:var(--accent)">${s.creative_opportunity_score}/100</div></div>
+      </div>
+      <div class="card" style="margin-top:12px;">
+        <h4>Öne Çıkan Sorunlar &amp; Önerilen Hizmetler</h4>
+        <div class="meta"><strong>Açılış Durumu:</strong> ${esc(r.opening_status || "Unknown")}</div>
+        <ul>${(r.identified_problems || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+        <div class="row">${(r.recommended_services || []).map(x => `<span class="pill ok">${esc(x)}</span>`).join("")}</div>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn-ghost" onclick="runIntelAnalysis(${r.lead?.id}, 'deep')">Yeniden Analiz Et (Deep)</button>
+      </div>`;
+  } else if (tab === "social") {
+    const sm = r.social_media || {};
+    b.innerHTML = Object.keys(sm).map(k => `
+      <div class="card" style="margin-bottom:8px;">
+        <div class="row" style="justify-content:space-between;">
+          <strong style="text-transform:capitalize;">${esc(k)}</strong>
+          <span class="pill ${sm[k].status.includes('Verified')?'ok':(sm[k].status.includes('Probable')?'warn':'')}">${esc(sm[k].status)}</span>
+        </div>
+        ${sm[k].url ? `<a href="${esc(sm[k].url)}" target="_blank" style="color:#7DA2FF;font-size:12.5px;">${esc(sm[k].url)}</a>` : `<div class="meta">Bağlantı bulunamadı / doğrulanamadı.</div>`}
+        <div class="meta">Güven: ${esc(sm[k].confidence || "Unknown")}</div>
+      </div>`).join("");
+  } else if (tab === "audit") {
+    const ca = r.content_audit || {};
+    b.innerHTML = `
+      <div class="card">
+        <div class="meta">Social Presence: <strong>${esc(ca.social_presence_score)}</strong> • Visual Quality: <strong>${esc(ca.visual_quality_score)}</strong> • Video: <strong>${esc(ca.video_marketing_score)}</strong> • Branding: <strong>${esc(ca.branding_quality_score)}</strong></div>
+        <p style="margin-top:10px;">${esc(ca.opportunity_summary || "Yeterli veri yok.")}</p>
+      </div>`;
+  } else if (tab === "cultural") {
+    const ci = r.cultural_intelligence || {};
+    b.innerHTML = `
+      <div class="card">
+        <p><strong>Yerel Pazar:</strong> ${esc(ci.local_market_characteristics || "Unknown")}</p>
+        <p><strong>Mevsimsel Fırsatlar:</strong> ${esc(ci.seasonal_opportunities || "Unknown")}</p>
+        <p><strong>Önerilen Temalar:</strong> ${esc(ci.recommended_themes || "Unknown")}</p>
+        <p><strong>Mesaj Tonu:</strong> ${esc(ci.messaging_tone || "Unknown")}</p>
+      </div>`;
+  } else if (tab === "competitors") {
+    const co = r.competitor_analysis || {};
+    b.innerHTML = `<div class="card"><p><strong>Özet:</strong> ${esc(co.summary || "Derin tarama (Deep Intelligence) ile rakipler eklenir.")}</p><p><strong>Farklılaşma Fırsatı:</strong> ${esc(co.differentiation_opportunity || "Unknown")}</p></div>`;
+  } else if (tab === "sales") {
+    const ss = r.sales_strategy || {};
+    const om = r.outreach_messages || {};
+    b.innerHTML = `
+      <div class="card">
+        <p><strong>Satış Açısı:</strong> ${esc(ss.sales_angle)}</p>
+        <p><strong>Giriş Kanalı:</strong> ${esc(ss.entry_channel)} — <span class="meta">${esc(ss.why_this_channel)}</span></p>
+        <div class="meta" style="color:var(--warn);margin-top:6px;">⚠ ${esc(r.approval_notice || "Onaysız mesaj gönderilmez.")}</div>
+      </div>
+      <div class="card" style="margin-top:10px;"><h4>Instagram DM Taslağı (EN)</h4><pre style="white-space:pre-wrap;font-size:13px;">${esc(om.instagram_dm)}</pre></div>
+      <div class="card" style="margin-top:10px;"><h4>Profesyonel E-posta Taslağı (EN)</h4><pre style="white-space:pre-wrap;font-size:13px;">${esc(om.professional_email)}</pre></div>`;
+  } else if (tab === "creative") {
+    b.innerHTML = (r.creative_concepts || []).map(c => `
+      <div class="card" style="margin-bottom:10px;">
+        <span class="pill ok">${esc(c.type)}</span>
+        <h4 style="margin-top:8px;">${esc(c.name)}</h4>
+        <div class="meta">Stil: ${esc(c.visual_style)} • Başlık: ${esc(c.headline)}</div>
+        <pre style="white-space:pre-wrap;font-size:12.5px;margin-top:8px;">${esc(c.higgsfield_prompt)}</pre>
+      </div>`).join("") || `<div class="meta">Önerilen konsept yok.</div>`;
+  } else if (tab === "sources") {
+    b.innerHTML = (r.sources || []).map(src => `
+      <div class="card" style="margin-bottom:8px;">
+        <span class="pill">${esc(src.type)}</span> <span class="pill ok">${esc(src.confidence)}</span>
+        <div class="meta" style="margin-top:4px;">${esc(src.date)} — <a href="${esc(src.url)}" target="_blank" style="color:#7DA2FF">${esc(src.url)}</a></div>
+      </div>`).join("") || `<div class="meta">Kaynak kaydı yok.</div>`;
+  }
 }
 
 async function checkHealth() {
@@ -366,17 +584,17 @@ function newChat() {
       <h2>Tekrar hoş geldin.</h2>
       <p>Bugün Holmesburg ve çevresinde işimizi nasıl büyütüyoruz?</p>
       <div class="suggest-grid">
-        <button class="suggest-card" onclick="usePrompt('Holmesburg\'daki oto yıkama ve detailing işletmelerini Google Maps\'ten bul, e-posta ve telefonlarıyla CRM\'e kaydet.')">
-          <strong>Yerel İşletme Bul</strong>
-          <span>Holmesburg ve çevresinde gerçek Google Maps taraması yap</span>
+        <button class="suggest-card" onclick="usePrompt('Holmesburg\'da yeni açılan işletmeleri ve restoranları araştır.')">
+          <strong>Yeni Açılan İşletmeler</strong>
+          <span>Açılış duyurusu ve yeni pazarlama ihtiyacı olanları bul</span>
         </button>
         <button class="suggest-card" onclick="usePrompt('Haritadaki 30 mil içindeki yüksek öncelikli işletmeleri özetle.')">
           <strong>Harita &amp; Bölge Analizi</strong>
           <span>Geographic Map verilerini AI ile sorgula</span>
         </button>
-        <button class="suggest-card" onclick="usePrompt('Bir oto detailing işletmesi için Higgsfield AI video reklam konsepti ve İngilizce prompt yaz.')">
-          <strong>Reklam Konsepti Üret</strong>
-          <span>Claude + Higgsfield iş akışına uygun ticari fikirler</span>
+        <button class="suggest-card" onclick="usePrompt('CRM\'deki işletmeleri analiz et ve en yüksek müşteri potansiyeli olan ilk 5 işletmeyi sırala.')">
+          <strong>Potansiyel &amp; Skor Analizi</strong>
+          <span>Business Fit &amp; Creative Opportunity değerlendirmesi</span>
         </button>
         <button class="suggest-card" onclick="usePrompt('Google puanı yüksek ama sosyal medyası zayıf bir işletmeye atılacak doğal Amerikan İngilizcesi Instagram DM taslağı yaz.')">
           <strong>Satış Stratejisi Geliştir</strong>
@@ -584,9 +802,14 @@ async function loadCrm() {
       <td>${esc(l.phone || "Yok")}</td>
       <td>${l.email ? `<a href="mailto:${esc(l.email)}" style="color:#7DA2FF;text-decoration:none">${esc(l.email)}</a>` : `<span class="meta">Yok</span>`}</td>
       <td>⭐ ${l.rating || "-"} (${l.reviews || 0})</td>
-      <td><span class="pill ok">${l.score}/100</span></td>
+      <td><span class="pill ok">${l.sales_priority_score ?? l.score}/100</span></td>
       <td>${esc(l.status)}</td>
-      <td><button class="btn-ghost" onclick="delLead(${l.id})">Sil</button></td>
+      <td>
+        <div class="row" style="gap:4px;">
+          <button class="btn" style="padding:5px 9px;font-size:11.5px;" onclick="openIntelReport(${l.id}, '${esc(l.name).replace(/'/g,"")}')">AI Rapor</button>
+          <button class="btn-ghost" style="padding:5px 9px;font-size:11.5px;" onclick="delLead(${l.id})">Sil</button>
+        </div>
+      </td>
     </tr>
   `).join("") || `<tr><td colspan="8" class="meta">Henüz kayıtlı işletme yok.</td></tr>`;
 }
