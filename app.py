@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Ultimate AI Business Partner 2.0 — UTF-8 + Email Discovery Edition"""
+"""Ultimate AI Business Partner 2.0 — UTF-8 + Email Discovery + Geographic Map Edition"""
 import contextlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -26,6 +27,8 @@ app.config["JSON_AS_ASCII"] = False
 
 EMAIL_REGEX = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 IGNORED_EMAIL_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".css", ".js", ".woff")
+DEFAULT_CENTER_LAT = 40.0365
+DEFAULT_CENTER_LNG = -75.0268
 
 
 def env(name, default=""):
@@ -50,6 +53,15 @@ def check_auth():
     if not hmac.compare_digest(provided.encode("utf-8"), tok.encode("utf-8")):
         return jsonify({"error": "Geçersiz veya eksik X-API-Token."}), 401
     return None
+
+
+def haversine_miles(lat1, lon1, lat2, lon2):
+    r = 3958.8
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return round(r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
 
 
 def _ip_public(ip_text):
@@ -143,7 +155,7 @@ def normalize_domain(url):
 
 
 # ==============================================================================
-# VERİTABANI (SQLite UTF-8)
+# VERİTABANI (SQLite UTF-8 + Ekleyici Migration)
 # ==============================================================================
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conv(
@@ -200,6 +212,14 @@ _db_lock = threading.Lock()
 _db_inited = set()
 
 
+def _apply_additive_migrations(con):
+    """Mevcut verileri koruyarak sadece eksik coğrafi sütunları ekler."""
+    cols = {row[1] for row in con.execute("PRAGMA table_info(leads)").fetchall()}
+    for col_name, col_type in (("lat", "REAL"), ("lng", "REAL"), ("distance_miles", "REAL")):
+        if col_name not in cols:
+            con.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}")
+
+
 @contextlib.contextmanager
 def get_db():
     path = os.path.join(data_dir(), "partner_v2.sqlite")
@@ -212,9 +232,12 @@ def get_db():
         if first:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            _apply_additive_migrations(con)
             defaults = {
                 "location": "Holmesburg, Philadelphia, PA 19136",
                 "radius_miles": "10",
+                "center_lat": str(DEFAULT_CENTER_LAT),
+                "center_lng": str(DEFAULT_CENTER_LNG),
                 "primary_provider": "gemini",
                 "gemini_model": env("GEMINI_MODEL", "gemini-3.5-flash-lite"),
                 "allow_fallback": "1",
@@ -268,6 +291,8 @@ def tool_harita_ara(args):
     location = str(args.get("konum") or get_setting("location", "Holmesburg, Philadelphia, PA 19136")).strip()
     limit = max(1, min(20, int(args.get("adet") or 10)))
     query = f"{category} in {location}" if location and location.lower() not in category.lower() else category
+    c_lat = float(get_setting("center_lat", str(DEFAULT_CENTER_LAT)))
+    c_lng = float(get_setting("center_lng", str(DEFAULT_CENTER_LNG)))
     try:
         r = requests.get(
             "https://serpapi.com/search.json",
@@ -281,6 +306,10 @@ def tool_harita_ara(args):
         for item in local_results[:limit]:
             website = item.get("website", "")
             email = quick_find_email(website) if website else ""
+            gps = item.get("gps_coordinates") or {}
+            lat = gps.get("latitude")
+            lng = gps.get("longitude")
+            dist = haversine_miles(c_lat, c_lng, float(lat), float(lng)) if (lat is not None and lng is not None) else None
             businesses.append({
                 "place_id": item.get("place_id", ""),
                 "name": item.get("title", ""),
@@ -289,6 +318,9 @@ def tool_harita_ara(args):
                 "phone": item.get("phone", ""),
                 "email": email,
                 "website": website,
+                "lat": lat,
+                "lng": lng,
+                "distance_miles": dist,
                 "rating": float(item.get("rating") or 0),
                 "reviews": int(item.get("reviews") or 0),
                 "maps_url": item.get("links", {}).get("directions") or (
@@ -356,6 +388,17 @@ def upsert_lead(args):
     score = max(0, min(100, int(args.get("score") or 0)))
     priority = calc_priority(score)
 
+    lat = args.get("lat")
+    lng = args.get("lng")
+    dist = args.get("distance_miles")
+    if lat is not None and lng is not None and dist is None:
+        try:
+            c_lat = float(get_setting("center_lat", str(DEFAULT_CENTER_LAT)))
+            c_lng = float(get_setting("center_lng", str(DEFAULT_CENTER_LNG)))
+            dist = haversine_miles(c_lat, c_lng, float(lat), float(lng))
+        except Exception:
+            dist = None
+
     existing = None
     if place_id:
         existing = db_query("SELECT id FROM leads WHERE place_id=?", (place_id,), one=True)
@@ -376,6 +419,9 @@ def upsert_lead(args):
                 website=COALESCE(NULLIF(?,''), website),
                 domain=COALESCE(NULLIF(?,''), domain),
                 address=COALESCE(NULLIF(?,''), address),
+                lat=COALESCE(?, lat),
+                lng=COALESCE(?, lng),
+                distance_miles=COALESCE(?, distance_miles),
                 rating=CASE WHEN ?>0 THEN ? ELSE rating END,
                 reviews=CASE WHEN ?>0 THEN ? ELSE reviews END,
                 score=CASE WHEN ?>0 THEN ? ELSE score END,
@@ -385,20 +431,21 @@ def upsert_lead(args):
                WHERE id=?""",
             (
                 phone, email, website, domain, str(args.get("address") or ""),
+                lat, lng, dist,
                 float(args.get("rating") or 0), float(args.get("rating") or 0),
                 int(args.get("reviews") or 0), int(args.get("reviews") or 0),
                 score, score, score, priority,
                 str(args.get("notes") or ""), now, lid,
             ),
         )
-        return {"durum": "guncellendi", "id": lid, "name": name, "email": email}
+        return {"durum": "guncellendi", "id": lid, "name": name, "email": email, "distance_miles": dist}
 
     lid = db_exec(
         """INSERT INTO leads(
             place_id, name, category, address, location, phone, email, website, domain,
             maps_url, instagram, rating, reviews, score, priority, status, deal_value,
-            notes, source, created_at, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            notes, source, lat, lng, distance_miles, created_at, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             place_id, name,
             str(args.get("category") or "").strip(),
@@ -416,16 +463,17 @@ def upsert_lead(args):
             int(args.get("deal_value") or 0),
             str(args.get("notes") or "").strip(),
             str(args.get("source") or "ai_agent").strip(),
+            lat, lng, dist,
             now, now,
         ),
     )
-    return {"durum": "kaydedildi", "id": lid, "name": name, "email": email, "score": score, "priority": priority}
+    return {"durum": "kaydedildi", "id": lid, "name": name, "email": email, "score": score, "priority": priority, "distance_miles": dist}
 
 
 def tool_lead_listele(args):
     limit = max(1, min(50, int(args.get("limit") or 20)))
     rows = db_query(
-        "SELECT id, name, category, address, phone, email, website, rating, reviews, score, priority, status, notes FROM leads ORDER BY score DESC, id DESC LIMIT ?",
+        "SELECT id, name, category, address, phone, email, website, rating, reviews, score, priority, status, notes, distance_miles FROM leads ORDER BY score DESC, id DESC LIMIT ?",
         (limit,),
     )
     return {
@@ -434,9 +482,27 @@ def tool_lead_listele(args):
             {
                 "id": r[0], "name": r[1], "category": r[2], "address": r[3],
                 "phone": r[4], "email": r[5], "website": r[6], "rating": r[7], "reviews": r[8],
-                "score": r[9], "priority": r[10], "status": r[11], "notes": r[12],
+                "score": r[9], "priority": r[10], "status": r[11], "notes": r[12], "distance_miles": r[13],
             }
             for r in rows
+        ],
+    }
+
+
+def tool_harita_istatistik(args):
+    max_radius = float(args.get("yaricap_mil") or 30.0)
+    rows = db_query(
+        "SELECT name, category, phone, email, score, priority, distance_miles, lat, lng FROM leads WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY score DESC"
+    )
+    inside = [r for r in rows if r[6] is None or float(r[6]) <= max_radius]
+    return {
+        "toplam_koordinatli": len(rows),
+        "yaricap_mil": max_radius,
+        "yaricap_icindeki_isletme": len(inside),
+        "yuksek_oncelikli": sum(1 for r in inside if (r[4] or 0) >= 80),
+        "ornek_isletmeler": [
+            {"name": r[0], "category": r[1], "phone": r[2], "email": r[3], "score": r[4], "distance_miles": r[6]}
+            for r in inside[:10]
         ],
     }
 
@@ -453,7 +519,7 @@ def tool_hafiza_kaydet(args):
 TOOLS_DEF = [
     {
         "name": "harita_ara",
-        "description": "SerpAPI Google Maps ile belirtilen şehir/mahalledeki gerçek yerel işletmeleri (isim, adres, telefon, e-posta, Google puanı, yorum sayısı, web sitesi, place_id) bulur.",
+        "description": "SerpAPI Google Maps ile belirtilen şehir/mahalledeki gerçek yerel işletmeleri (isim, adres, telefon, e-posta, koordinat, mesafe, Google puanı, yorum sayısı, web sitesi, place_id) bulur.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -496,6 +562,8 @@ TOOLS_DEF = [
                 "email": {"type": "string"},
                 "website": {"type": "string"},
                 "maps_url": {"type": "string"},
+                "lat": {"type": "number"},
+                "lng": {"type": "number"},
                 "rating": {"type": "number"},
                 "reviews": {"type": "integer"},
                 "score": {"type": "integer"},
@@ -509,6 +577,11 @@ TOOLS_DEF = [
         "name": "lead_listele",
         "description": "CRM veritabanındaki kayıtlı işletmeleri puan sırasına göre listeler.",
         "parameters": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+    },
+    {
+        "name": "harita_istatistik",
+        "description": "Geographic Customer Map üzerindeki koordinatlı işletmeleri ve belirtilen mil yarıçapındaki dağılımı raporlar.",
+        "parameters": {"type": "object", "properties": {"yaricap_mil": {"type": "number"}}},
     },
     {
         "name": "hafiza_kaydet",
@@ -533,6 +606,8 @@ def execute_tool(name, args):
         return upsert_lead(args)
     if name == "lead_listele":
         return tool_lead_listele(args)
+    if name == "harita_istatistik":
+        return tool_harita_istatistik(args)
     if name == "hafiza_kaydet":
         return tool_hafiza_kaydet(args)
     return {"hata": f"Bilinmeyen araç: {name}"}
@@ -665,6 +740,7 @@ YAZIM VE KİŞİLİK KURALLARI:
 - Gereksiz abartılı savaş/fetih metaforları ("hangi cephede savaşıyoruz", "ciroları patlatmak") kullanma; sakin, profesyonel ve güven veren bir iş ortağı dili kullan.
 - Yanıtlarını temiz Markdown (### başlık, **kalın**, listeler, tablolar) ile yapılandır.
 - İşletme bilgilerini paylaşırken bulunan **e-posta adreslerini (email)** de mutlaka belirt; bulunamadıysa uydurma, "E-posta bulunamadı" yaz.
+- Harita/bölge soruları geldiğinde `harita_istatistik` aracını kullan.
 - ABD'deki işletmelere yönelik DM/e-posta metinlerini doğal Amerikan İngilizcesi ile yaz.
 
 KALICI HAFIZA:
@@ -674,7 +750,7 @@ Tarih: {time.strftime('%d.%m.%Y %H:%M')}"""
 
 
 # ==============================================================================
-# ROTALAR
+# ROTALAR (Mevcut tüm rotalar korundu + /api/map/leads eklendi)
 # ==============================================================================
 @app.route("/")
 def home():
@@ -819,7 +895,7 @@ def api_leads():
     if request.method == "POST":
         return jsonify(upsert_lead(request.get_json(silent=True) or {}))
     rows = db_query(
-        "SELECT id, place_id, name, category, address, location, phone, email, website, maps_url, rating, reviews, score, priority, status, deal_value, notes FROM leads ORDER BY score DESC, id DESC"
+        "SELECT id, place_id, name, category, address, location, phone, email, website, maps_url, rating, reviews, score, priority, status, deal_value, notes, lat, lng, distance_miles FROM leads ORDER BY score DESC, id DESC"
     )
     return jsonify([
         {
@@ -827,9 +903,49 @@ def api_leads():
             "address": r[4], "location": r[5], "phone": r[6], "email": r[7],
             "website": r[8], "maps_url": r[9], "rating": r[10], "reviews": r[11],
             "score": r[12], "priority": r[13], "status": r[14], "deal_value": r[15], "notes": r[16],
+            "lat": r[17], "lng": r[18], "distance_miles": r[19],
         }
         for r in rows
     ])
+
+
+@app.route("/api/map/leads")
+def api_map_leads():
+    """Yeni: Geographic Customer Map için koordinatlı işletme verilerini döner."""
+    err = check_auth()
+    if err:
+        return err
+    c_lat = float(get_setting("center_lat", str(DEFAULT_CENTER_LAT)))
+    c_lng = float(get_setting("center_lng", str(DEFAULT_CENTER_LNG)))
+    radius = float(request.args.get("radius") or 30.0)
+    flt = (request.args.get("filter") or "all").strip()
+
+    rows = db_query(
+        "SELECT id, name, category, address, phone, email, website, maps_url, rating, reviews, score, priority, status, lat, lng, distance_miles FROM leads WHERE lat IS NOT NULL AND lng IS NOT NULL ORDER BY score DESC"
+    )
+    items = []
+    for r in rows:
+        dist = r[15]
+        if dist is None:
+            dist = haversine_miles(c_lat, c_lng, float(r[13]), float(r[14]))
+        if dist > radius:
+            continue
+        if flt == "high" and (r[10] or 0) < 80:
+            continue
+        if flt == "no_website" and (r[6] or "").strip():
+            continue
+        items.append({
+            "id": r[0], "name": r[1], "category": r[2], "address": r[3],
+            "phone": r[4], "email": r[5], "website": r[6], "maps_url": r[7],
+            "rating": r[8], "reviews": r[9], "score": r[10], "priority": r[11],
+            "status": r[12], "lat": r[13], "lng": r[14], "distance_miles": dist,
+        })
+    return jsonify({
+        "center": {"lat": c_lat, "lng": c_lng, "name": get_setting("location", "Holmesburg, Philadelphia, PA 19136")},
+        "radius_miles": radius,
+        "count": len(items),
+        "leads": items,
+    })
 
 
 @app.route("/api/leads/<int:lead_id>", methods=["DELETE"])
@@ -895,7 +1011,7 @@ def api_settings():
         return err
     if request.method == "POST":
         d = request.get_json(silent=True) or {}
-        for k in ("location", "radius_miles", "primary_provider", "gemini_model", "allow_fallback"):
+        for k in ("location", "radius_miles", "center_lat", "center_lng", "primary_provider", "gemini_model", "allow_fallback"):
             if k in d:
                 set_setting(k, d[k])
         return jsonify({"ok": True})
