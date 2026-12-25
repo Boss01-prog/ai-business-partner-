@@ -239,6 +239,7 @@ let currentConv = null;
 let leafletMap = null;
 let mapMarkersLayer = null;
 let mapCircleLayer = null;
+let cartoApiKey = "";
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
 
 const TOOL_LABELS = {
@@ -274,9 +275,11 @@ function initMap() {
     return;
   }
   leafletMap = L.map("cust-map").setView([40.0365, -75.0268], 10);
-  L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+  const keyParam = cartoApiKey ? `?key=${encodeURIComponent(cartoApiKey)}` : "";
+  L.tileLayer(`https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${keyParam}`, {
     attribution: "&copy; OpenStreetMap &copy; CARTO",
-    maxZoom: 19
+    subdomains: "abcd",
+    maxZoom: 20
   }).addTo(leafletMap);
   mapMarkersLayer = L.layerGroup().addTo(leafletMap);
   setTimeout(() => leafletMap.invalidateSize(), 150);
@@ -336,6 +339,7 @@ function showMapDetail(l) {
 
 async function checkHealth() {
   const r = await fetch("/api/health").then(x => x.json());
+  if (r.carto_api_key) cartoApiKey = r.carto_api_key;
   document.getElementById("model-pill").textContent = r.provider ? `${r.provider} · ${r.model}` : "API Eksik";
   document.getElementById("model-pill").classList.toggle("ok", !!r.provider);
   document.getElementById("serp-pill").textContent = r.serpapi_enabled ? "SerpAPI: Bağlı" : "SerpAPI: Eksik";
