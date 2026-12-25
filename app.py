@@ -766,6 +766,7 @@ def api_health():
         "model": chain[0]["model"] if chain else None,
         "serpapi_enabled": bool(env("SERPAPI_KEY")),
         "serper_enabled": bool(env("SERPER_API_KEY")),
+        "carto_api_key": env("CARTO_API_KEY"),
         "location": get_setting("location"),
         "radius_miles": get_setting("radius_miles"),
     })
