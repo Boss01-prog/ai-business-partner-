@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -215,6 +216,56 @@ def set_os_paused(paused: bool):
 
 
 # ==============================================================================
+# PHASE 5 & 6: LIVE BUSINESS CONTEXT (CRM, HARITA, INTELLIGENCE CENTER)
+# ==============================================================================
+def get_live_business_context():
+    """Mevcut SQLite veritabanından canlı CRM, harita ve rapor özetini okur."""
+    try:
+        loc_row = _q("SELECT value FROM settings WHERE key='location'", one=True)
+        location = loc_row[0] if loc_row else "Holmesburg, Philadelphia, PA 19136"
+        total_leads = _q("SELECT COUNT(*) FROM leads", one=True)[0]
+        high_leads = _q("SELECT COUNT(*) FROM leads WHERE COALESCE(sales_priority_score, score)>=80", one=True)[0]
+        reports_count = _q("SELECT COUNT(*) FROM intelligence_reports", one=True)[0]
+        top_leads = _q(
+            "SELECT name, category, phone, email, COALESCE(sales_priority_score, score) as s, distance_miles FROM leads ORDER BY s DESC LIMIT 8"
+        )
+        leads_text = "\n".join(
+            f"- {r[0]} ({r[1] or 'Genel'}) | Skor: {r[4]}/100 | Tel: {r[2] or 'Yok'} | E-posta: {r[3] or 'Yok'} | Mesafe: {r[5] if r[5] is not None else '-'} mi"
+            for r in top_leads
+        ) or "Henüz CRM'de kayıtlı işletme yok."
+        return (
+            f"\n\n[CANLI İŞLETME BAĞLAMI]\n"
+            f"- Hedef Konum: {location}\n"
+            f"- Toplam CRM Lead: {total_leads} (Yüksek Öncelikli 80+: {high_leads})\n"
+            f"- Üretilmiş AI Intelligence Report Sayısı: {reports_count}\n"
+            f"- En Yüksek Puanlı İşletmeler:\n{leads_text}\n"
+        )
+    except Exception:
+        return ""
+
+
+def _maybe_create_approval(task_id, agent_id, title, result_text):
+    """Dışarıya dönük aksiyon önerileri için insan onayı (Approval Gate) oluşturur."""
+    low = f"{title} {result_text}".lower()
+    if re.search(r"\b(dm gönder|e-posta gönder|email gönder|teklif gönder|kampanya başlat|send dm|send email|outreach|proposal)\b", low):
+        aid = uuid.uuid4().hex[:10]
+        _exec(
+            """INSERT INTO ai_approvals(id, task_id, agent_id, action_type, summary, payload_json, status, created_at)
+               VALUES(?,?,?,?,?,?,?,?)""",
+            (
+                aid,
+                task_id,
+                agent_id,
+                "outreach_or_campaign",
+                f"{title[:120]} — Dışa dönük aksiyon kullanıcı onayı bekliyor.",
+                json.dumps({"preview": (result_text or "")[:500]}, ensure_ascii=False),
+                "Pending",
+                time.time(),
+            ),
+        )
+
+
+# ==============================================================================
 # MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER
 # ==============================================================================
 class AIProviderManager:
@@ -237,7 +288,6 @@ class AIProviderManager:
         if preferred_provider and preferred_provider in avail:
             return preferred_provider, preferred_model or avail[preferred_provider]
 
-        # Görev tipine göre akıllı yönlendirme
         order = {
             "ceo": ["anthropic", "openai", "gemini"],
             "finance": ["openai", "anthropic", "gemini"],
@@ -359,11 +409,20 @@ def execute_task_bg(task_id):
     _exec("UPDATE ai_tasks SET status='Working', progress=25, updated_at=? WHERE id=?", (time.time(), task_id))
     _log_agent_msg(task_id, "ceo", ag_id, "assignment", f"Görev atandı: {title}")
 
-    res = AIProviderManager.call(prov, model, sys_prompt, f"Görev Başlığı: {title}\nDetay: {desc}", agent_id=ag_id, task_id=task_id)
+    live_ctx = get_live_business_context()
+    res = AIProviderManager.call(
+        prov,
+        model,
+        sys_prompt + live_ctx,
+        f"Görev Başlığı: {title}\nDetay: {desc}",
+        agent_id=ag_id,
+        task_id=task_id,
+    )
     now = time.time()
     if res.get("ok"):
         _exec("UPDATE ai_tasks SET status='Completed', progress=100, result_text=?, updated_at=? WHERE id=?", (res["text"], now, task_id))
         _log_agent_msg(task_id, ag_id, "ceo", "report", res["text"])
+        _maybe_create_approval(task_id, ag_id, title, res["text"])
         _set_agent_state(ag_id, "Idle", None)
     else:
         _exec("UPDATE ai_tasks SET status='Failed', error_text=?, updated_at=? WHERE id=?", (res.get("error", "Bilinmeyen hata"), now, task_id))
@@ -395,6 +454,7 @@ def run_board_meeting(topic, participant_ids=None):
     now = time.time()
     _exec("INSERT INTO ai_board_sessions(id, topic, status, created_at) VALUES(?,?,?,?)", (sid, topic, "Running", now))
 
+    live_ctx = get_live_business_context()
     contributions = []
     for aid in pids:
         ag = _q("SELECT id, name, role, system_prompt, preferred_task_type, assigned_provider, assigned_model FROM ai_agents WHERE id=?", (aid,), one=True)
@@ -405,7 +465,7 @@ def run_board_meeting(topic, participant_ids=None):
             continue
         _set_agent_state(aid, "Analyzing", sid)
         prompt = f"AI Board Meeting Konusu: {topic}\nKendi rolün ({ag[2]}) açısından kısa, somut, gerçekçi ve eleştirel bir değerlendirme sun."
-        res = AIProviderManager.call(prov, model, ag[3], prompt, agent_id=aid, task_id=sid)
+        res = AIProviderManager.call(prov, model, ag[3] + live_ctx, prompt, agent_id=aid, task_id=sid)
         _set_agent_state(aid, "Idle", None)
         text = res.get("text") if res.get("ok") else f"Hata: {res.get('error')}"
         _exec(
@@ -415,7 +475,6 @@ def run_board_meeting(topic, participant_ids=None):
         )
         contributions.append({"agent_id": ag[0], "name": ag[1], "role": ag[2], "provider": prov, "model": model, "text": text})
 
-    # AI CEO konsolidasyonu
     ceo_prov, ceo_model = AIProviderManager.route("ceo")
     ceo_summary = "Sağlayıcı bağlı değil."
     if ceo_prov:
@@ -426,7 +485,7 @@ def run_board_meeting(topic, participant_ids=None):
             "AI CEO olarak:\n1. Ortak noktaları ve anlaşmazlıkları belirt (sahte uzlaşı üretme).\n"
             "2. Fırsatları ve kritik riskleri özetle.\n3. Kurucu için net karar önerisi sun."
         )
-        res = AIProviderManager.call(ceo_prov, ceo_model, "You are the AI CEO. Consolidate board perspectives accurately in natural Turkish.", ceo_prompt, agent_id="ceo", task_id=sid)
+        res = AIProviderManager.call(ceo_prov, ceo_model, "You are the AI CEO. Consolidate board perspectives accurately in natural Turkish." + live_ctx, ceo_prompt, agent_id="ceo", task_id=sid)
         ceo_summary = res.get("text") if res.get("ok") else f"Hata: {res.get('error')}"
 
     _exec("UPDATE ai_board_sessions SET ceo_summary=?, status='Completed' WHERE id=?", (ceo_summary, sid))
