@@ -1553,5 +1553,56 @@ def api_os_usage():
     })
 
 
+@app.route("/api/os/context")
+def api_os_context():
+    err = check_auth()
+    if err:
+        return err
+    total_leads = db_query("SELECT COUNT(*) FROM leads", one=True)[0]
+    high_leads = db_query("SELECT COUNT(*) FROM leads WHERE COALESCE(sales_priority_score, score)>=80", one=True)[0]
+    top_leads = db_query(
+        "SELECT name, category, phone, email, COALESCE(sales_priority_score, score) as s, distance_miles FROM leads ORDER BY s DESC LIMIT 8"
+    )
+    reports_count = db_query("SELECT COUNT(*) FROM intelligence_reports", one=True)[0]
+    return jsonify({
+        "location": get_setting("location", "Holmesburg, Philadelphia, PA 19136"),
+        "total_leads": total_leads,
+        "high_priority_leads": high_leads,
+        "intelligence_reports": reports_count,
+        "top_leads": [
+            {"name": r[0], "category": r[1], "phone": r[2], "email": r[3], "score": r[4], "distance_miles": r[5]}
+            for r in top_leads
+        ],
+    })
+
+
+@app.route("/api/os/approvals", methods=["GET", "POST"])
+def api_os_approvals():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        aid = d.get("id")
+        decision = d.get("decision", "Rejected")
+        if decision not in ("Approved", "Rejected"):
+            return jsonify({"error": "Geçersiz karar."}), 400
+        ai_os_core._exec(
+            "UPDATE ai_approvals SET status=?, decided_at=? WHERE id=?",
+            (decision, time.time(), aid),
+        )
+        return jsonify({"ok": True, "id": aid, "status": decision})
+    rows = ai_os_core._q(
+        "SELECT id, task_id, agent_id, action_type, summary, status, created_at FROM ai_approvals ORDER BY created_at DESC LIMIT 30"
+    )
+    return jsonify([
+        {
+            "id": r[0], "task_id": r[1], "agent_id": r[2], "action_type": r[3],
+            "summary": r[4], "status": r[5], "created_at": r[6],
+        }
+        for r in rows
+    ])
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
