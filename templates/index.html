@@ -1460,26 +1460,61 @@ async function loungeSend() {
   if (!content) return;
   inp.value = "";
   btn.disabled = true;
+
   const reply_mode = document.getElementById("lg-reply-mode").value;
   const box = document.getElementById("lg-messages");
-  box.innerHTML += `<div class="meta" id="lg-typing">Yönetim kadrosu tartışıyor ve birbirinin görüşlerini inceliyor...</div>`;
+
+  // 1. Kendi mesajını ANINDA ekranda göster
+  const nowStr = new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  const myBubble = document.createElement("div");
+  myBubble.style.cssText = "align-self:flex-end;max-width:74%;background:var(--elev);border:1px solid var(--border);border-radius:11px;padding:11px 14px;";
+  myBubble.innerHTML = `
+    <div class="row" style="justify-content:space-between;gap:12px;margin-bottom:4px;">
+      <strong style="font-size:12.5px;color:#fff;">Founder</strong>
+      <span class="meta" style="font-size:10.5px;">${nowStr}</span>
+    </div>
+    <div class="md-body" style="font-size:13.5px;">${esc(content)}</div>`;
+  box.appendChild(myBubble);
+
+  // 2. Typing göstergesi ekle
+  const typingEl = document.createElement("div");
+  typingEl.className = "meta";
+  typingEl.textContent = "Yönetim kadrosu tartışıyor ve birbirinin görüşlerini inceliyor...";
+  box.appendChild(typingEl);
   box.scrollTop = box.scrollHeight;
 
   try {
-    const res = await fetch(`/api/lounge/rooms/${encodeURIComponent(_lgRoomId)}/messages`, {
+    const resp = await fetch(`/api/lounge/rooms/${encodeURIComponent(_lgRoomId)}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content, reply_mode, attachment_ids: _lgPendingAttIds })
-    }).then(r => r.json());
+    });
+    const res = await resp.json().catch(() => ({ error: "Sunucudan geçersiz yanıt (HTTP " + resp.status + ")" }));
+    typingEl.remove();
+
     _lgPendingAttIds = [];
     document.getElementById("lg-att-status").textContent = "";
-    if (res.error) alert(res.error);
+
+    if (!resp.ok || res.error) {
+      const errEl = document.createElement("div");
+      errEl.style.cssText = "color:var(--bad);font-size:12.5px;";
+      errEl.textContent = "Hata: " + (res.error || ("HTTP " + resp.status));
+      box.appendChild(errEl);
+      return;
+    }
+
     if (res.memories_used && res.memories_used.length) {
       document.getElementById("lg-memories").innerHTML = res.memories_used.map(m =>
         `<div class="card" style="padding:7px;margin-bottom:5px;font-size:11.5px;"><strong>${esc(m.source_type)}</strong>: ${esc(m.snippet)}</div>`
       ).join("");
     }
     await loungeOpenRoom(_lgRoomId);
+  } catch (e) {
+    typingEl.remove();
+    const errEl = document.createElement("div");
+    errEl.style.cssText = "color:var(--bad);font-size:12.5px;";
+    errEl.textContent = "Bağlantı hatası: " + e.message;
+    box.appendChild(errEl);
   } finally {
     btn.disabled = false;
   }
