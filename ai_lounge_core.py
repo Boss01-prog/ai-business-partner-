@@ -429,7 +429,7 @@ def search_history(query, room_id=None, limit=30):
 
 
 # ==============================================================================
-# REAL MULTI-AGENT CONVERSATION ENGINE
+# REAL MULTI-AGENT CONVERSATION ENGINE (@Everyone, @AI CEO & Cross-Talk)
 # ==============================================================================
 def _resolve_target_agents(room_id, content, reply_mode="auto", selected_agent_ids=None):
     active = get_room_participants(room_id, active_only=True)
@@ -437,33 +437,45 @@ def _resolve_target_agents(room_id, content, reply_mode="auto", selected_agent_i
     if reply_mode == "none":
         return []
     if reply_mode == "selected" and selected_agent_ids:
-        return [aid for aid in selected_agent_ids if aid in active_ids][:6]
+        return [aid for aid in selected_agent_ids if aid in active_ids][:10]
     if reply_mode == "all":
-        return active_ids[:6]
+        return active_ids[:10]
 
-    # Check @mentions in message
     low = (content or "").lower()
+
+    # @Everyone -> Bütün yönetim kadrosu konuşmaya katılır
+    if "@everyone" in low or "@herkes" in low or "@all" in low:
+        return active_ids
+
+    # @AI CEO özel tetikleyicisi
     mentioned = []
+    if "@ai ceo" in low or "@aiceo" in low or "@ceo" in low:
+        if "ceo" in active_ids:
+            mentioned.append("ceo")
+
+    # Diğer @AgentName etiketlemeleri
     for p in active:
+        if p["agent_id"] in mentioned:
+            continue
         aid_l = p["agent_id"].lower()
         name_l = p["name"].lower().replace(" ", "")
         if f"@{aid_l}" in low or f"@{name_l}" in low.replace(" ", ""):
             mentioned.append(p["agent_id"])
     if mentioned:
-        return mentioned[:4]
+        return mentioned[:6]
 
-    # Smart relevance routing (avoid flooding every message with 7 replies)
+    # Akıllı konu yönlendirmesi (birden fazla ajan seçilerek gerçek tartışma başlar)
     if re.search(r"\b(strateji|strategy|hold|şirket|company|genel|değerlendir|evaluate|plan)\b", low):
-        preferred = ["ceo", "cfo", "coo", "head_research", "cmo"]
-        return [aid for aid in preferred if aid in active_ids][:4]
+        preferred = ["cfo", "coo", "head_research", "cmo", "exec_assistant", "ceo"]
+        return [aid for aid in preferred if aid in active_ids][:6]
     if re.search(r"\b(fiyat|bütçe|maliyet|kâr|roi|pricing|budget|cost|revenue|finance)\b", low):
-        return [aid for aid in ["cfo", "ceo"] if aid in active_ids]
+        return [aid for aid in ["cfo", "cso", "ceo"] if aid in active_ids]
     if re.search(r"\b(satış|müşteri|lead|dm|email|outreach|sales|crm)\b", low):
-        return [aid for aid in ["cso", "sales_strategist", "ceo"] if aid in active_ids][:2]
+        return [aid for aid in ["cso", "sales_strategist", "cmo", "ceo"] if aid in active_ids][:3]
     if re.search(r"\b(reklam|kampanya|video|görsel|higgsfield|marketing|brand)\b", low):
-        return [aid for aid in ["cmo", "creative_director", "ceo"] if aid in active_ids][:2]
+        return [aid for aid in ["cmo", "creative_director", "cfo", "ceo"] if aid in active_ids][:3]
     if re.search(r"\b(rakip|pazar|araştır|competitor|market|research)\b", low):
-        return [aid for aid in ["head_research", "market_analyst", "ceo"] if aid in active_ids][:2]
+        return [aid for aid in ["head_research", "market_analyst", "ceo"] if aid in active_ids][:3]
     if re.search(r"\b(özet|summary|karar|decision|toplantı|görev|task)\b", low):
         return [aid for aid in ["exec_assistant", "ceo"] if aid in active_ids][:2]
 
@@ -533,16 +545,28 @@ def post_message_and_respond(room_id, content, reply_mode="auto", selected_agent
             continue
 
         ai_os_core._set_agent_state(ag[0], "Working", room_id)
-        prior_this_turn = "\n".join(f"[{r['author_name']}]: {r['content'][:450]}" for r in replies)
+        prior_this_turn = "\n".join(
+            f"[{r['author_name']} — {r['author_role']}]: {r['content'][:600]}"
+            for r in replies
+        )
+        is_ceo_wrap = (ag[0] == "ceo" and len(replies) > 0)
+        ceo_instruction = (
+            "\nAs AI CEO, directly synthesize the executives' viewpoints above, call out genuine disagreements between them, "
+            "and deliver a clear final management evaluation for the Founder."
+            if is_ceo_wrap else ""
+        )
         user_prompt = (
             f"Room: {room[1]} ({room[2]})\n"
             f"Recent Room History:\n{history_text}\n\n"
             f"Retrieved Company Memory (cite when relevant):\n{mem_block}\n"
             f"{att_context}\n"
-            f"{f'Earlier Responses In This Turn:\n{prior_this_turn}\n\n' if prior_this_turn else ''}"
+            f"{f'Live Discussion Earlier In This Turn (RESPOND DIRECTLY TO YOUR PEERS):\n{prior_this_turn}\n\n' if prior_this_turn else ''}"
             f"Latest Founder Message:\n{content}\n\n"
-            "Respond concisely and specifically from your own professional expertise. "
-            "If you disagree with another executive, say so clearly and explain why. Never invent facts or historical decisions."
+            "Respond naturally in Turkish from your own executive role. "
+            "If another executive spoke above, explicitly reference them by name — agree, push back, or raise a risk/counter-point. "
+            "Do NOT just give a generic standalone answer; treat this as a real executive room debate. "
+            "Never invent facts or historical decisions."
+            f"{ceo_instruction}"
         )
         res = ai_os_core.AIProviderManager.call(
             prov, model, ag[3] + live_ctx, user_prompt, agent_id=ag[0], task_id=room_id
