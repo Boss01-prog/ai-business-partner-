@@ -132,6 +132,9 @@
     <button class="nav-item" onclick="showView('discover', this)">Business Discovery</button>
     <button class="nav-item" onclick="showView('map', this)">Geographic Map</button>
     <button class="nav-item" onclick="showView('intel', this)">Intelligence Center</button>
+    <button class="nav-item" onclick="showView('command', this)">AI Command Center</button>
+    <button class="nav-item" onclick="showView('workforce', this)">AI Workforce (23)</button>
+    <button class="nav-item" onclick="showView('board', this)">AI Board Meeting</button>
     <button class="nav-item" onclick="showView('crm', this)">Lead CRM</button>
     <button class="nav-item" onclick="showView('analytics', this)">Business Analytics</button>
     <button class="nav-item" onclick="showView('memory', this)">Memory Center</button>
@@ -219,6 +222,80 @@
           </div>
         </div>
         <div class="grid-cards" id="intel-cards"></div>
+      </div>
+    </section>
+
+    <!-- PHASE 4: AI COMMAND CENTER -->
+    <section id="view-command" class="view">
+      <div class="page" style="max-width:1200px;">
+        <div class="row" style="justify-content:space-between;margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0;">AI Command Center</h2>
+            <div class="meta">Multi-Agent Orkestrasyon, Görev Takibi, Ajan İletişimi ve Maliyet Monitörü</div>
+          </div>
+          <div class="row">
+            <span class="pill" id="os-usage-pill">Çağrı: 0 • $0.0000</span>
+            <button class="btn-ghost" id="os-pause-btn" onclick="toggleOsPause()" style="border-color:var(--bad);color:var(--bad);">PAUSE ALL AI AGENTS</button>
+          </div>
+        </div>
+
+        <div class="grid-cards" id="os-kpi-cards" style="margin-top:0;"></div>
+
+        <div class="card" style="margin-top:14px;">
+          <h4 style="margin-top:0;">Yeni Görev Ata (AI CEO Orkestrasyonu)</h4>
+          <div class="row">
+            <input id="os-task-title" placeholder="Görev başlığı (örn: Holmesburg restoran pazar analizi)" style="flex:1;min-width:220px;">
+            <select id="os-task-agent" style="min-width:190px;"></select>
+            <select id="os-task-prio">
+              <option value="High">High</option>
+              <option value="Medium" selected>Medium</option>
+              <option value="Low">Low</option>
+            </select>
+            <button class="btn" onclick="createOsTask()">Görevi Başlat</button>
+          </div>
+          <textarea id="os-task-desc" rows="2" placeholder="Görev detayı ve beklenen çıktı..." style="width:100%;margin-top:8px;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:8px 10px;"></textarea>
+        </div>
+
+        <div class="grid-cards" style="grid-template-columns:1.2fr 1fr;margin-top:14px;">
+          <div class="card">
+            <div class="row" style="justify-content:space-between;">
+              <h4 style="margin:0;">Görev Akışı (Live Task Queue)</h4>
+              <button class="btn-ghost" style="padding:4px 9px;font-size:11.5px;" onclick="loadCommandCenter()">Yenile</button>
+            </div>
+            <div id="os-tasks-list" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;"></div>
+          </div>
+          <div class="card">
+            <h4 style="margin:0;">Ajan İletişim Akışı (CEO ↔ Ajanlar)</h4>
+            <div id="os-messages-list" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PHASE 4: AI WORKFORCE -->
+    <section id="view-workforce" class="view">
+      <div class="page" style="max-width:1200px;">
+        <h2 style="margin-top:0;">AI Workforce — 23 Uzman Rol</h2>
+        <div class="meta">Ajanlar on-demand (görev atandığında) çalışarak API maliyetini optimize eder.</div>
+        <div id="os-workforce-grid" style="margin-top:14px;"></div>
+      </div>
+    </section>
+
+    <!-- PHASE 4: AI BOARD MEETING -->
+    <section id="view-board" class="view">
+      <div class="page" style="max-width:1080px;">
+        <h2 style="margin-top:0;">AI CEO Board Meeting</h2>
+        <div class="meta">CFO, CMO, Head of Research, CSO, Cultural Intelligence ve Risk Analyst bağımsız görüş bildirir; AI CEO konsolide karar önerisi sunar.</div>
+        <div class="card" style="margin-top:14px;">
+          <textarea id="board-topic" rows="3" placeholder="Örn: Philadelphia Holmesburg bölgesindeki yerel restoranlara yönelik aylık 499$ AI reklam paketi stratejisi mantıklı mı? Riskler neler?" style="width:100%;background:var(--elev);border:1px solid var(--border);border-radius:8px;padding:10px;"></textarea>
+          <div class="row" style="margin-top:10px;justify-content:space-between;">
+            <span class="meta">Katılımcılar: CFO • CMO • Research • CSO • Cultural • Risk</span>
+            <button class="btn" id="board-run-btn" onclick="runBoardMeeting()">Yönetim Kurulunu Topla</button>
+          </div>
+        </div>
+        <div id="board-live-result" style="margin-top:14px;"></div>
+        <h3 style="margin-top:22px;">Geçmiş Toplantılar</h3>
+        <div id="board-history" style="display:flex;flex-direction:column;gap:10px;"></div>
       </div>
     </section>
 
@@ -324,6 +401,9 @@ function showView(id, btn) {
   document.getElementById("view-" + id).classList.add("active");
   if (id === "map") { initMap(); loadMapLeads(); }
   if (id === "intel") loadIntelCenter();
+  if (id === "command") loadCommandCenter();
+  if (id === "workforce") loadWorkforce();
+  if (id === "board") loadBoardHistory();
   if (id === "crm") loadCrm();
   if (id === "analytics") loadAnalytics();
   if (id === "memory") loadMem();
@@ -865,6 +945,162 @@ async function saveSettings() {
   });
   checkHealth();
   alert("Ayarlar kaydedildi.");
+}
+
+/* ==========================================================================
+   PHASE 4: MULTI-AGENT AI OS (COMMAND CENTER, WORKFORCE, BOARD MEETING)
+   ========================================================================== */
+async function loadCommandCenter() {
+  const [st, us, wf, tasks, msgs] = await Promise.all([
+    fetch("/api/os/status").then(r => r.json()),
+    fetch("/api/os/usage").then(r => r.json()),
+    fetch("/api/os/workforce").then(r => r.json()),
+    fetch("/api/os/tasks").then(r => r.json()),
+    fetch("/api/os/messages").then(r => r.json())
+  ]);
+
+  const pauseBtn = document.getElementById("os-pause-btn");
+  pauseBtn.dataset.paused = st.paused ? "1" : "0";
+  pauseBtn.textContent = st.paused ? "RESUME ALL AI AGENTS" : "PAUSE ALL AI AGENTS";
+  pauseBtn.style.color = st.paused ? "var(--ok)" : "var(--bad)";
+  pauseBtn.style.borderColor = st.paused ? "var(--ok)" : "var(--bad)";
+
+  document.getElementById("os-usage-pill").textContent = `Çağrı: ${us.total_calls || 0} • ${us.total_tokens || 0} tok • $${us.estimated_cost_usd || 0}`;
+
+  const provList = (st.providers || []).map(p => `${p.provider} (${p.model})`).join(", ") || "Bağlı sağlayıcı yok";
+  document.getElementById("os-kpi-cards").innerHTML = `
+    <div class="card"><div class="meta">Sistem Durumu</div><div class="stat-num" style="color:${st.paused?'var(--bad)':'var(--ok)'}">${st.paused?'PAUSED':'ACTIVE'}</div><div class="meta">${esc(provList)}</div></div>
+    <div class="card"><div class="meta">Toplam AI Ajan</div><div class="stat-num">${st.agents_total || 0}</div><div class="meta">5 departman (on-demand)</div></div>
+    <div class="card"><div class="meta">Aktif Görevler</div><div class="stat-num" style="color:var(--accent)">${st.tasks_active || 0}</div></div>
+    <div class="card"><div class="meta">Onay Bekleyen</div><div class="stat-num" style="color:var(--warn)">${st.approvals_pending || 0}</div></div>
+  `;
+
+  const sel = document.getElementById("os-task-agent");
+  if (!sel.options.length && wf.agents) {
+    sel.innerHTML = wf.agents.map(a => `<option value="${esc(a.id)}">${esc(a.name)} — ${esc(a.role)}</option>`).join("");
+  }
+
+  document.getElementById("os-tasks-list").innerHTML = (tasks || []).map(t => `
+    <div class="card" style="padding:10px;">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="font-size:13px;">${esc(t.title)}</strong>
+        <span class="pill ${t.status==='Completed'?'ok':(t.status==='Failed'?'bad':'warn')}">${esc(t.status)}</span>
+      </div>
+      <div class="meta">Ajan: ${esc(t.agent_id)} • Öncelik: ${esc(t.priority)}</div>
+      ${t.result_text ? `<div class="md-body" style="font-size:12.5px;margin-top:6px;border-top:1px solid var(--border);padding-top:6px;">${renderMd(t.result_text)}</div>` : ""}
+      ${t.error_text ? `<div class="meta" style="color:var(--bad);margin-top:4px;">${esc(t.error_text)}</div>` : ""}
+    </div>
+  `).join("") || `<div class="meta">Henüz atanmış görev yok.</div>`;
+
+  document.getElementById("os-messages-list").innerHTML = (msgs || []).map(m => `
+    <div class="card" style="padding:9px;">
+      <div class="meta"><strong>${esc(m.from)}</strong> → <strong>${esc(m.to)}</strong> • <span class="pill" style="padding:1px 6px;">${esc(m.type)}</span></div>
+      <div style="font-size:12.5px;margin-top:4px;white-space:pre-wrap;">${esc((m.content || "").slice(0, 380))}</div>
+    </div>
+  `).join("") || `<div class="meta">Henüz ajan mesajı yok.</div>`;
+}
+
+async function toggleOsPause() {
+  const btn = document.getElementById("os-pause-btn");
+  const nextPaused = btn.dataset.paused !== "1";
+  await fetch("/api/os/pause", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paused: nextPaused })
+  });
+  loadCommandCenter();
+}
+
+async function createOsTask() {
+  const title = document.getElementById("os-task-title").value.trim();
+  const description = document.getElementById("os-task-desc").value.trim();
+  const agent_id = document.getElementById("os-task-agent").value || "ceo";
+  const priority = document.getElementById("os-task-prio").value || "Medium";
+  if (!title) return;
+  const r = await fetch("/api/os/tasks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, description, agent_id, priority })
+  }).then(x => x.json());
+  if (r.error) { alert(r.error); return; }
+  document.getElementById("os-task-title").value = "";
+  document.getElementById("os-task-desc").value = "";
+  loadCommandCenter();
+  setTimeout(loadCommandCenter, 3500);
+}
+
+async function loadWorkforce() {
+  const wf = await fetch("/api/os/workforce").then(r => r.json());
+  const byDept = {};
+  (wf.agents || []).forEach(a => { (byDept[a.department_id] = byDept[a.department_id] || []).push(a); });
+  document.getElementById("os-workforce-grid").innerHTML = (wf.departments || []).map(d => `
+    <div style="margin-bottom:20px;">
+      <h3 style="margin:0 0 4px;">${esc(d.name)}</h3>
+      <div class="meta">${esc(d.description)}</div>
+      <div class="grid-cards">
+        ${(byDept[d.id] || []).map(a => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(a.name)}</strong>
+              <span class="pill ${a.status==='Idle'?'ok':(a.status==='Failed'?'bad':'warn')}">${esc(a.status)}</span>
+            </div>
+            <div class="meta" style="margin-top:4px;">${esc(a.role)}</div>
+            <div class="meta">Yönetici: ${esc(a.reports_to)} • Rota: ${esc(a.preferred_task_type)}</div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `).join("");
+}
+
+async function runBoardMeeting() {
+  const topic = document.getElementById("board-topic").value.trim();
+  if (!topic) return;
+  const btn = document.getElementById("board-run-btn");
+  const out = document.getElementById("board-live-result");
+  btn.disabled = true;
+  out.innerHTML = `<div class="card"><div class="meta">6 departman yöneticisi bağımsız analiz hazırlıyor, ardından AI CEO konsolide rapor sunacak (20-40 sn sürebilir)...</div></div>`;
+  try {
+    const d = await fetch("/api/os/board", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic })
+    }).then(r => r.json());
+    if (d.error) { out.innerHTML = `<div class="card" style="color:var(--bad)">${esc(d.error)}</div>`; return; }
+    out.innerHTML = `
+      <div class="card" style="border-color:var(--accent);">
+        <span class="pill ok">AI CEO Konsolide Karar Özeti</span>
+        <div class="md-body" style="margin-top:10px;">${renderMd(d.ceo_summary)}</div>
+      </div>
+      <div class="grid-cards" style="margin-top:12px;">
+        ${(d.contributions || []).map(c => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(c.name)}</strong>
+              <span class="pill">${esc(c.provider)}</span>
+            </div>
+            <div class="meta">${esc(c.role)}</div>
+            <div class="md-body" style="font-size:13px;margin-top:8px;">${renderMd(c.text)}</div>
+          </div>
+        `).join("")}
+      </div>`;
+    loadBoardHistory();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadBoardHistory() {
+  const rows = await fetch("/api/os/board").then(r => r.json());
+  document.getElementById("board-history").innerHTML = (rows || []).map(s => `
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <strong>${esc(s.topic)}</strong>
+        <span class="pill ok">${esc(s.status)}</span>
+      </div>
+      <div class="md-body" style="font-size:13px;margin-top:8px;">${renderMd(s.ceo_summary || "")}</div>
+    </div>
+  `).join("") || `<div class="meta">Henüz kayıtlı toplantı yok.</div>`;
 }
 
 checkHealth();
