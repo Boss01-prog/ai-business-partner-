@@ -12,9 +12,22 @@ import uuid
 
 import requests
 
+try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+
 
 def _env(name, default=""):
     return (os.getenv(name) or default).strip()
+
+
+def _pg_url():
+    return _env("DATABASE_URL")
+
+
+def is_postgres():
+    return bool(_pg_url()) and psycopg2 is not None
 
 
 def _data_dir():
@@ -27,6 +40,68 @@ def _db_path():
     return os.path.join(_data_dir(), "partner_v2.sqlite")
 
 
+class _PGCursorWrap:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    @property
+    def lastrowid(self):
+        return getattr(self._cur, "lastrowid", None)
+
+
+class _PGConnWrap:
+    """SQLite benzeri execute/executescript arayüzünü PostgreSQL'e köprüler."""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    @staticmethod
+    def _adapt_sql(sql):
+        s = sql.strip()
+        if s.upper().startswith("PRAGMA"):
+            return None
+        s = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "SERIAL PRIMARY KEY", s, flags=re.I)
+        s = s.replace("?", "%s")
+        # INSERT OR IGNORE -> ON CONFLICT DO NOTHING
+        if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", s, flags=re.I):
+            s = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", s, flags=re.I)
+            if "ON CONFLICT" not in s.upper():
+                s = s.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+        # INSERT OR REPLACE INTO settings(key, value) VALUES(...)
+        if re.search(r"\bINSERT\s+OR\s+REPLACE\s+INTO\s+settings\b", s, flags=re.I):
+            s = re.sub(r"\bINSERT\s+OR\s+REPLACE\s+INTO\s+settings\b", "INSERT INTO settings", s, flags=re.I)
+            if "ON CONFLICT" not in s.upper():
+                s = s.rstrip().rstrip(";") + " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+        return s
+
+    def execute(self, sql, args=()):
+        adapted = self._adapt_sql(sql)
+        cur = self._conn.cursor()
+        if adapted is None:
+            return _PGCursorWrap(cur)
+        cur.execute(adapted, args)
+        return _PGCursorWrap(cur)
+
+    def executescript(self, script):
+        cur = self._conn.cursor()
+        for stmt in script.split(";"):
+            adapted = self._adapt_sql(stmt)
+            if adapted and adapted.strip():
+                cur.execute(adapted)
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
 _os_lock = threading.Lock()
 _os_inited = set()
 
@@ -34,6 +109,10 @@ _os_inited = set()
 # EKLEYİCİ VERİTABANI ŞEMASI (Mevcut hiçbir tabloya dokunmaz)
 # ==============================================================================
 OS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings(
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS ai_departments(
     id TEXT PRIMARY KEY,
     name TEXT,
@@ -167,15 +246,21 @@ WORKFORCE_SEED = [
 
 @contextlib.contextmanager
 def get_os_db():
-    path = _db_path()
+    use_pg = is_postgres()
+    key = _pg_url() if use_pg else _db_path()
     with _os_lock:
-        first = path not in _os_inited
-        _os_inited.add(path)
-    con = sqlite3.connect(path, timeout=20)
-    con.execute('PRAGMA encoding = "UTF-8"')
+        first = key not in _os_inited
+        _os_inited.add(key)
+    if use_pg:
+        raw = psycopg2.connect(key)
+        con = _PGConnWrap(raw)
+    else:
+        con = sqlite3.connect(key, timeout=20)
+        con.execute('PRAGMA encoding = "UTF-8"')
     try:
         if first:
-            con.execute("PRAGMA journal_mode=WAL")
+            if not use_pg:
+                con.execute("PRAGMA journal_mode=WAL")
             con.executescript(OS_SCHEMA)
             for dept in DEPARTMENTS_SEED:
                 con.execute("INSERT OR IGNORE INTO ai_departments(id, name, head_agent_id, description) VALUES(?,?,?,?)", dept)
@@ -219,7 +304,7 @@ def set_os_paused(paused: bool):
 # PHASE 5 & 6: LIVE BUSINESS CONTEXT (CRM, HARITA, INTELLIGENCE CENTER)
 # ==============================================================================
 def get_live_business_context():
-    """Mevcut SQLite veritabanından canlı CRM, harita ve rapor özetini okur."""
+    """Mevcut veritabanından canlı CRM, harita ve rapor özetini okur."""
     try:
         loc_row = _q("SELECT value FROM settings WHERE key='location'", one=True)
         location = loc_row[0] if loc_row else "Holmesburg, Philadelphia, PA 19136"
