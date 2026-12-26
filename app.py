@@ -18,7 +18,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, render_template, request, stream_with_context
+from flask import Flask, Response, jsonify, render_template, request, send_file, stream_with_context
 
 load_dotenv()
 
@@ -1737,6 +1737,164 @@ def api_os_approvals():
         }
         for r in rows
     ])
+
+
+# ==============================================================================
+# AI EXECUTIVE LOUNGE ROUTES (Additive — preserves all existing modules)
+# ==============================================================================
+import ai_lounge_core
+
+
+@app.route("/api/lounge/rooms", methods=["GET", "POST"])
+def api_lounge_rooms():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        title = str(d.get("title") or "").strip()
+        if not title:
+            return jsonify({"error": "Room title is required."}), 400
+        return jsonify(ai_lounge_core.create_room(
+            title,
+            description=d.get("description", ""),
+            room_type=d.get("room_type", "project"),
+            project_tag=d.get("project_tag", ""),
+            agent_ids=d.get("agent_ids"),
+        ))
+    archived = request.args.get("archived") == "1"
+    search = request.args.get("q", "")
+    return jsonify(ai_lounge_core.list_rooms(include_archived=archived, search=search))
+
+
+@app.route("/api/lounge/rooms/<room_id>/archive", methods=["POST"])
+def api_lounge_room_archive(room_id):
+    err = check_auth()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    return jsonify(ai_lounge_core.archive_room(room_id, archived=bool(d.get("archived", True))))
+
+
+@app.route("/api/lounge/rooms/<room_id>/participants", methods=["GET", "POST", "DELETE"])
+def api_lounge_participants(room_id):
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        return jsonify(ai_lounge_core.add_participant(room_id, d.get("agent_id", "")))
+    if request.method == "DELETE":
+        d = request.get_json(silent=True) or {}
+        return jsonify(ai_lounge_core.remove_participant(room_id, d.get("agent_id", "")))
+    return jsonify(ai_lounge_core.get_room_participants(room_id, active_only=True))
+
+
+@app.route("/api/lounge/rooms/<room_id>/messages", methods=["GET", "POST"])
+def api_lounge_messages(room_id):
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        content = str(d.get("content") or "").strip()
+        if not content:
+            return jsonify({"error": "Message content cannot be empty."}), 400
+        return jsonify(ai_lounge_core.post_message_and_respond(
+            room_id,
+            content,
+            reply_mode=d.get("reply_mode", "auto"),
+            selected_agent_ids=d.get("selected_agent_ids"),
+            parent_message_id=d.get("parent_message_id"),
+            attachment_ids=d.get("attachment_ids"),
+        ))
+    limit = int(request.args.get("limit", 50))
+    offset = int(request.args.get("offset", 0))
+    return jsonify(ai_lounge_core.list_messages(room_id, limit=limit, offset=offset))
+
+
+@app.route("/api/lounge/messages/<message_id>", methods=["PATCH"])
+def api_lounge_message_edit(message_id):
+    err = check_auth()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    return jsonify(ai_lounge_core.edit_message_with_revision(
+        message_id, d.get("content", ""), reason=d.get("reason", "edit")
+    ))
+
+
+@app.route("/api/lounge/search")
+def api_lounge_search():
+    err = check_auth()
+    if err:
+        return err
+    return jsonify(ai_lounge_core.search_history(request.args.get("q", ""), request.args.get("room_id")))
+
+
+@app.route("/api/lounge/decisions", methods=["GET", "POST"])
+def api_lounge_decisions():
+    err = check_auth()
+    if err:
+        return err
+    if request.method == "POST":
+        d = request.get_json(silent=True) or {}
+        return jsonify(ai_lounge_core.save_decision(
+            d.get("room_id", "exec-lounge"),
+            d.get("title", ""),
+            description=d.get("description", ""),
+            evidence=d.get("evidence", ""),
+            responsible_agent_id=d.get("responsible_agent_id", "ceo"),
+            status=d.get("status", "Proposed"),
+            actor="founder",
+            message_id=d.get("message_id"),
+            follow_up_tasks=d.get("follow_up_tasks", ""),
+        ))
+    return jsonify(ai_lounge_core.list_decisions(request.args.get("room_id")))
+
+
+@app.route("/api/lounge/rooms/<room_id>/attachments", methods=["POST"])
+def api_lounge_upload(room_id):
+    err = check_auth()
+    if err:
+        return err
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "No file uploaded."}), 400
+    return jsonify(ai_lounge_core.save_attachment(room_id, f))
+
+
+@app.route("/api/lounge/attachments/<att_id>")
+def api_lounge_download(att_id):
+    err = check_auth()
+    if err:
+        return err
+    row = ai_lounge_core._q(
+        "SELECT original_filename, stored_filename FROM message_attachments WHERE id=?",
+        (att_id,),
+        one=True,
+    )
+    if not row:
+        return jsonify({"error": "Attachment not found."}), 404
+    full_path = os.path.join(ai_lounge_core._uploads_dir(), row[1])
+    return send_file(full_path, as_attachment=True, download_name=row[0])
+
+
+@app.route("/api/lounge/daily-summary")
+def api_lounge_daily_summary():
+    err = check_auth()
+    if err:
+        return err
+    return jsonify(ai_lounge_core.generate_daily_summary())
+
+
+@app.route("/api/lounge/backup", methods=["POST"])
+def api_lounge_backup():
+    err = check_auth()
+    if err:
+        return err
+    path = ai_lounge_core.backup_database()
+    return jsonify({"ok": True, "backup_path": path})
 
 
 if __name__ == "__main__":
