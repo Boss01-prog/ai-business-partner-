@@ -120,7 +120,48 @@
     .intel-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: none; align-items: center; justify-content: center; z-index: 9999; padding: 20px; }
     .intel-modal.open { display: flex; }
     .intel-sheet { background: var(--bg-2); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 900px; max-height: 88vh; overflow-y: auto; padding: 22px; }
-    @media (max-width: 820px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } .suggest-grid { grid-template-columns: 1fr; } .map-layout { grid-template-columns: 1fr; height: auto; } #cust-map { height: 380px; } }
+
+    /* ===== AI WORKFORCE MANAGEMENT PANEL & EMPLOYEE PROFILE DRAWER ===== */
+    .wf-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .wf-chip { background: #141820; border: 1px solid #262c3a; color: #cbd5e1; font-size: 12px; padding: 5px 11px; border-radius: 6px; cursor: pointer; transition: all 0.15s ease; }
+    .wf-chip:hover { border-color: #3f485e; color: #fff; }
+    .wf-chip.active { background: #1e293b; border-color: var(--accent); color: #f8fafc; font-weight: 500; }
+    .wf-dept-block { margin-top: 22px; }
+    .wf-dept-head { display: flex; align-items: baseline; justify-content: space-between; border-bottom: 1px solid #1e2430; padding-bottom: 6px; margin-bottom: 12px; }
+    .wf-dept-name { font-size: 13px; font-weight: 600; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.04em; }
+    .wf-dept-count { font-size: 11px; color: #64748b; }
+    .wf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    .wf-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; cursor: pointer; transition: border-color 0.15s ease, transform 0.15s ease; display: flex; flex-direction: column; gap: 10px; }
+    .wf-card:hover { border-color: #3b4760; transform: translateY(-1px); }
+    .wf-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .wf-name { font-size: 14px; font-weight: 600; color: #f8fafc; line-height: 1.2; }
+    .wf-role { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+    .wf-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; font-weight: 500; white-space: nowrap; border: 1px solid transparent; }
+    .wf-status-Idle { background: #171d28; color: #94a3b8; border-color: #262e3d; }
+    .wf-status-Working, .wf-status-Analyzing { background: rgba(16, 185, 129, 0.12); color: #34d399; border-color: rgba(16, 185, 129, 0.3); }
+    .wf-status-Failed { background: rgba(239, 68, 68, 0.12); color: #f87171; border-color: rgba(239, 68, 68, 0.3); }
+    .wf-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 11px; border-top: 1px solid #1b202b; padding-top: 9px; }
+    .wf-meta-item { display: flex; flex-direction: column; gap: 1px; }
+    .wf-meta-label { color: #64748b; font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em; }
+    .wf-meta-val { color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wf-cur-task { font-size: 11px; color: #cbd5e1; background: #161b25; border: 1px solid #222938; padding: 5px 8px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wf-backdrop { position: fixed; inset: 0; background: rgba(3, 6, 12, 0.72); z-index: 9990; display: none; justify-content: flex-end; backdrop-filter: blur(2px); }
+    .wf-backdrop.open { display: flex; }
+    .wf-drawer { width: min(620px, 100vw); height: 100vh; background: #0e1218; border-left: 1px solid #232a38; display: flex; flex-direction: column; overflow: hidden; }
+    .wf-drawer-head { padding: 18px 22px; border-bottom: 1px solid #1e2430; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .wf-drawer-body { padding: 18px 22px; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; }
+    .wf-stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+    .wf-stat-box { background: #131822; border: 1px solid #202736; border-radius: 8px; padding: 10px; }
+    .wf-stat-num { font-size: 16px; font-weight: 600; color: #f8fafc; }
+    .wf-stat-lbl { font-size: 10.5px; color: #64748b; margin-top: 2px; }
+    .wf-block-title { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; margin-bottom: 6px; }
+    .wf-pre { background: #121620; border: 1px solid #1f2533; border-radius: 8px; padding: 11px; font-size: 12px; line-height: 1.5; color: #cbd5e1; white-space: pre-wrap; margin: 0; }
+    .wf-pill-list { display: flex; flex-wrap: wrap; gap: 6px; }
+    .wf-pill { font-size: 11px; background: #161c27; border: 1px solid #252e40; color: #cbd5e1; padding: 3px 8px; border-radius: 5px; }
+    .wf-list-item { background: #121721; border: 1px solid #1e2534; border-radius: 7px; padding: 9px 11px; margin-bottom: 7px; font-size: 12px; color: #cbd5e1; }
+    .wf-list-meta { display: flex; justify-content: space-between; font-size: 10.5px; color: #64748b; margin-bottom: 4px; }
+
+    @media (max-width: 820px) { .shell { grid-template-columns: 1fr; } .sidebar { display: none; } .suggest-grid { grid-template-columns: 1fr; } .map-layout { grid-template-columns: 1fr; height: auto; } #cust-map { height: 380px; } .wf-stat-row { grid-template-columns: repeat(2, 1fr); } }
   </style>
 </head>
 <body>
@@ -205,7 +246,7 @@
       </div>
     </section>
 
-    <!-- NEW: AI INTELLIGENCE CENTER 2.0 -->
+    <!-- AI INTELLIGENCE CENTER 2.0 -->
     <section id="view-intel" class="view">
       <div class="page">
         <div class="row" style="justify-content:space-between;">
@@ -225,7 +266,7 @@
       </div>
     </section>
 
-    <!-- PHASE 4: AI COMMAND CENTER -->
+    <!-- AI COMMAND CENTER -->
     <section id="view-command" class="view">
       <div class="page" style="max-width:1200px;">
         <div class="row" style="justify-content:space-between;margin-bottom:14px;">
@@ -272,16 +313,24 @@
       </div>
     </section>
 
-    <!-- PHASE 4: AI WORKFORCE -->
+    <!-- ADVANCED AI WORKFORCE (23 AGENTS + PROFILE DRAWER) -->
     <section id="view-workforce" class="view">
-      <div class="page" style="max-width:1200px;">
-        <h2 style="margin-top:0;">AI Workforce — 23 Uzman Rol</h2>
-        <div class="meta">Ajanlar on-demand (görev atandığında) çalışarak API maliyetini optimize eder.</div>
-        <div id="os-workforce-grid" style="margin-top:14px;"></div>
+      <div class="page" style="max-width:1240px;">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <h2 style="margin:0;">AI Workforce Management Center — 23 Uzman Rol</h2>
+            <div class="meta">Departmanlara göre organize edilmiş kayıtlı ajanlar. Detaylı profil, sistem talimatları ve geçmiş için bir karta tıkla.</div>
+          </div>
+          <button class="btn-ghost" onclick="loadWorkforce()">Yenile</button>
+        </div>
+        <div class="wf-filters" id="wf-dept-filters"></div>
+        <div id="os-workforce-grid">
+          <div class="meta" style="margin-top:16px;">Kayıtlı iş gücü yükleniyor…</div>
+        </div>
       </div>
     </section>
 
-    <!-- PHASE 4: AI BOARD MEETING -->
+    <!-- AI BOARD MEETING -->
     <section id="view-board" class="view">
       <div class="page" style="max-width:1080px;">
         <h2 style="margin-top:0;">AI CEO Board Meeting</h2>
@@ -341,7 +390,7 @@
   </div>
 </div>
 
-<!-- NEW: AI INTELLIGENCE REPORT MODAL -->
+<!-- AI INTELLIGENCE REPORT MODAL -->
 <div class="intel-modal" id="intel-modal" onclick="if(event.target===this)closeIntelModal()">
   <div class="intel-sheet">
     <div class="row" style="justify-content:space-between;">
@@ -365,6 +414,20 @@
   </div>
 </div>
 
+<!-- EMPLOYEE PROFILE DRAWER (AI WORKFORCE) -->
+<div class="wf-backdrop" id="wf-profile-backdrop" onclick="if(event.target===this) closeAgentProfile()">
+  <aside class="wf-drawer" role="dialog" aria-modal="true" aria-label="Agent Profile">
+    <div class="wf-drawer-head">
+      <div>
+        <div id="wf-d-name" style="font-size:17px;font-weight:600;color:#f8fafc;">—</div>
+        <div id="wf-d-role" style="font-size:12px;color:#94a3b8;margin-top:2px;">—</div>
+      </div>
+      <button class="btn-ghost" onclick="closeAgentProfile()">Kapat</button>
+    </div>
+    <div class="wf-drawer-body" id="wf-drawer-body"></div>
+  </aside>
+</div>
+
 <script>
 marked.setOptions({ breaks: true, gfm: true });
 let currentConv = null;
@@ -373,7 +436,16 @@ let mapMarkersLayer = null;
 let mapCircleLayer = null;
 let cartoApiKey = "";
 let activeIntelReport = null;
+let _wfCache = { departments: [], agents: [] };
+let _wfSelectedDept = "all";
+
 const esc = s => String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+function wfFmtTime(ts) {
+  if (!ts) return "Aktivite yok";
+  const d = new Date(ts * 1000);
+  return d.toLocaleString("tr-TR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
 
 const TOOL_LABELS = {
   harita_ara: "Google Maps'te işletmeler ve e-postalar aranıyor",
@@ -479,7 +551,7 @@ function showMapDetail(l) {
     </div>`;
 }
 
-/* NEW: INTELLIGENCE CENTER 2.0 */
+/* INTELLIGENCE CENTER 2.0 */
 async function loadIntelCenter() {
   const list = await fetch("/api/intelligence/reports").then(x => x.json());
   const el = document.getElementById("intel-cards");
@@ -948,7 +1020,7 @@ async function saveSettings() {
 }
 
 /* ==========================================================================
-   PHASE 4: MULTI-AGENT AI OS (COMMAND CENTER, WORKFORCE, BOARD MEETING)
+   MULTI-AGENT AI OS (COMMAND CENTER, ADVANCED WORKFORCE, BOARD MEETING)
    ========================================================================== */
 async function loadCommandCenter() {
   const [st, us, wf, tasks, msgs] = await Promise.all([
@@ -1029,28 +1101,165 @@ async function createOsTask() {
   setTimeout(loadCommandCenter, 3500);
 }
 
+/* ADVANCED AI WORKFORCE & PROFILE DRAWER */
 async function loadWorkforce() {
-  const wf = await fetch("/api/os/workforce").then(r => r.json());
-  const byDept = {};
-  (wf.agents || []).forEach(a => { (byDept[a.department_id] = byDept[a.department_id] || []).push(a); });
-  document.getElementById("os-workforce-grid").innerHTML = (wf.departments || []).map(d => `
-    <div style="margin-bottom:20px;">
-      <h3 style="margin:0 0 4px;">${esc(d.name)}</h3>
-      <div class="meta">${esc(d.description)}</div>
-      <div class="grid-cards">
-        ${(byDept[d.id] || []).map(a => `
-          <div class="card">
-            <div class="row" style="justify-content:space-between;">
-              <strong>${esc(a.name)}</strong>
-              <span class="pill ${a.status==='Idle'?'ok':(a.status==='Failed'?'bad':'warn')}">${esc(a.status)}</span>
+  const cont = document.getElementById("os-workforce-grid");
+  try {
+    const res = await fetch("/api/os/workforce/enriched");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    _wfCache = await res.json();
+    renderWorkforceFilters();
+    renderWorkforceGrid();
+  } catch (e) {
+    cont.innerHTML = `<div class="meta" style="color:var(--bad);margin-top:12px;">AI Workforce yüklenemedi (${esc(e.message)}).</div>`;
+  }
+}
+
+function renderWorkforceFilters() {
+  const el = document.getElementById("wf-dept-filters");
+  const chips = [{ id: "all", name: `Tümü (${(_wfCache.agents || []).length})` }]
+    .concat((_wfCache.departments || []).map(d => ({
+      id: d.id,
+      name: `${d.name} (${(_wfCache.agents || []).filter(a => a.department_id === d.id).length})`
+    })));
+  el.innerHTML = chips.map(c =>
+    `<button class="wf-chip ${_wfSelectedDept === c.id ? "active" : ""}" onclick="selectWfDept('${esc(c.id)}')">${esc(c.name)}</button>`
+  ).join("");
+}
+
+function selectWfDept(deptId) {
+  _wfSelectedDept = deptId;
+  renderWorkforceFilters();
+  renderWorkforceGrid();
+}
+
+function renderWorkforceGrid() {
+  const cont = document.getElementById("os-workforce-grid");
+  const depts = _wfSelectedDept === "all"
+    ? (_wfCache.departments || [])
+    : (_wfCache.departments || []).filter(d => d.id === _wfSelectedDept);
+
+  cont.innerHTML = depts.map(d => {
+    const members = (_wfCache.agents || []).filter(a => a.department_id === d.id);
+    const cards = members.map(a => {
+      const modelLabel = a.assigned_model || `${a.preferred_task_type || "auto"} (routed)`;
+      const srLabel = a.success_rate === null ? "—" : `%${a.success_rate}`;
+      const curTask = a.current_task_title
+        ? `<div class="wf-cur-task" title="${esc(a.current_task_title)}">Aktif: ${esc(a.current_task_title)}</div>`
+        : `<div class="wf-cur-task" style="color:#64748b;">Mevcut görev: Yok</div>`;
+      return `
+        <article class="wf-card" onclick="openAgentProfile('${esc(a.id)}')">
+          <div class="wf-card-top">
+            <div>
+              <div class="wf-name">${esc(a.name)}</div>
+              <div class="wf-role">${esc(a.role)}</div>
             </div>
-            <div class="meta" style="margin-top:4px;">${esc(a.role)}</div>
-            <div class="meta">Yönetici: ${esc(a.reports_to)} • Rota: ${esc(a.preferred_task_type)}</div>
+            <span class="wf-badge wf-status-${esc(a.status)}">${esc(a.status)}</span>
           </div>
-        `).join("")}
+          ${curTask}
+          <div class="wf-meta">
+            <div class="wf-meta-item">
+              <span class="wf-meta-label">Model</span>
+              <span class="wf-meta-val" title="${esc(modelLabel)}">${esc(modelLabel)}</span>
+            </div>
+            <div class="wf-meta-item">
+              <span class="wf-meta-label">Tamamlanan</span>
+              <span class="wf-meta-val">${a.completed_tasks}</span>
+            </div>
+            <div class="wf-meta-item">
+              <span class="wf-meta-label">Başarı Oranı</span>
+              <span class="wf-meta-val">${srLabel}</span>
+            </div>
+            <div class="wf-meta-item">
+              <span class="wf-meta-label">Son Aktivite</span>
+              <span class="wf-meta-val">${esc(wfFmtTime(a.last_activity))}</span>
+            </div>
+          </div>
+        </article>`;
+    }).join("");
+
+    return `
+      <div class="wf-dept-block">
+        <div class="wf-dept-head">
+          <span class="wf-dept-name">${esc(d.name)}</span>
+          <span class="wf-dept-count">${members.length} ajan</span>
+        </div>
+        <div class="wf-grid">${cards}</div>
+      </div>`;
+  }).join("");
+}
+
+async function openAgentProfile(agentId) {
+  const bd = document.getElementById("wf-profile-backdrop");
+  const body = document.getElementById("wf-drawer-body");
+  bd.classList.add("open");
+  body.innerHTML = `<div class="meta">Profil yükleniyor…</div>`;
+  try {
+    const res = await fetch(`/api/os/agents/${encodeURIComponent(agentId)}/profile`);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const a = data.agent, s = data.stats;
+
+    document.getElementById("wf-d-name").textContent = a.name;
+    document.getElementById("wf-d-role").textContent = `${a.role} • ${a.department_name} • Yönetici: ${a.reports_to}`;
+
+    const perms = (a.permissions || []).map(p => `<span class="wf-pill">${esc(p)}</span>`).join("") || `<span class="wf-pill">read</span>`;
+    const tasksHtml = (data.task_history || []).length
+      ? data.task_history.map(t => `
+          <div class="wf-list-item">
+            <div class="wf-list-meta"><span>${esc(t.status)} • ${esc(t.priority)}</span><span>${esc(wfFmtTime(t.updated_at))}</span></div>
+            <div style="font-weight:500;color:#f1f5f9;">${esc(t.title)}</div>
+            ${t.error_text ? `<div style="color:#f87171;font-size:11px;margin-top:4px;">${esc(t.error_text)}</div>` : ""}
+          </div>`).join("")
+      : `<div class="meta">Bu ajana henüz görev atanmamış.</div>`;
+
+    const msgsHtml = (data.communication_history || []).length
+      ? data.communication_history.map(m => `
+          <div class="wf-list-item">
+            <div class="wf-list-meta"><span>${esc(m.from)} → ${esc(m.to)} (${esc(m.type)})</span><span>${esc(wfFmtTime(m.ts))}</span></div>
+            <div style="white-space:pre-wrap;">${esc(m.content).slice(0, 400)}</div>
+          </div>`).join("")
+      : `<div class="meta">Henüz kayıtlı iletişim yok.</div>`;
+
+    body.innerHTML = `
+      <div class="wf-stat-row">
+        <div class="wf-stat-box"><div class="wf-stat-num">${s.completed_tasks}</div><div class="wf-stat-lbl">Tamamlanan</div></div>
+        <div class="wf-stat-box"><div class="wf-stat-num">${s.success_rate === null ? "—" : "%" + s.success_rate}</div><div class="wf-stat-lbl">Başarı Oranı</div></div>
+        <div class="wf-stat-box"><div class="wf-stat-num">${s.avg_latency_ms} ms</div><div class="wf-stat-lbl">Ort. Gecikme</div></div>
+        <div class="wf-stat-box"><div class="wf-stat-num">${s.total_tokens}</div><div class="wf-stat-lbl">Token</div></div>
       </div>
-    </div>
-  `).join("");
+      <div>
+        <div class="wf-block-title">Atanan Model &amp; Durum</div>
+        <div class="wf-pill-list">
+          <span class="wf-pill">Sağlayıcı: ${esc(a.assigned_provider)}</span>
+          <span class="wf-pill">Model: ${esc(a.assigned_model)}</span>
+          <span class="wf-pill">Görev Tipi: ${esc(a.preferred_task_type)}</span>
+          <span class="wf-pill">Durum: ${esc(a.status)}</span>
+        </div>
+      </div>
+      <div>
+        <div class="wf-block-title">Yetkiler (Permissions)</div>
+        <div class="wf-pill-list">${perms}</div>
+      </div>
+      <div>
+        <div class="wf-block-title">Sistem Talimatları (System Prompt)</div>
+        <pre class="wf-pre">${esc(a.system_prompt)}</pre>
+      </div>
+      <div>
+        <div class="wf-block-title">Görev Geçmişi (${(data.task_history || []).length})</div>
+        ${tasksHtml}
+      </div>
+      <div>
+        <div class="wf-block-title">İletişim Geçmişi (${(data.communication_history || []).length})</div>
+        ${msgsHtml}
+      </div>`;
+  } catch (e) {
+    body.innerHTML = `<div class="meta" style="color:var(--bad);">Profil yüklenemedi: ${esc(e.message)}</div>`;
+  }
+}
+
+function closeAgentProfile() {
+  document.getElementById("wf-profile-backdrop").classList.remove("open");
 }
 
 async function runBoardMeeting() {
