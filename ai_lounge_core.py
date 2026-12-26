@@ -149,15 +149,21 @@ def _backups_dir():
 
 @contextlib.contextmanager
 def get_lounge_db():
-    path = ai_os_core._db_path()
+    use_pg = ai_os_core.is_postgres()
+    key = ai_os_core._pg_url() if use_pg else ai_os_core._db_path()
     with _lounge_lock:
-        first = path not in _lounge_inited
-        _lounge_inited.add(path)
-    con = sqlite3.connect(path, timeout=20)
-    con.execute('PRAGMA encoding = "UTF-8"')
+        first = key not in _lounge_inited
+        _lounge_inited.add(key)
+    if use_pg:
+        raw = ai_os_core.psycopg2.connect(key)
+        con = ai_os_core._PGConnWrap(raw)
+    else:
+        con = sqlite3.connect(key, timeout=20)
+        con.execute('PRAGMA encoding = "UTF-8"')
     try:
         if first:
-            con.execute("PRAGMA journal_mode=WAL")
+            if not use_pg:
+                con.execute("PRAGMA journal_mode=WAL")
             con.executescript(LOUNGE_SCHEMA)
             now = time.time()
             for rid, title, desc, rtype, ptag in SEED_ROOMS:
@@ -200,6 +206,8 @@ def audit(room_id, actor, action, target_type="", target_id="", details=None):
 
 def backup_database():
     """Creates a timestamped SQLite backup copy in db_backups."""
+    if ai_os_core.is_postgres():
+        return "postgres_managed_by_supabase"
     src = ai_os_core._db_path()
     dst = os.path.join(_backups_dir(), f"partner_v2_{time.strftime('%Y%m%d_%H%M%S')}.sqlite")
     shutil.copy2(src, dst)
