@@ -1482,6 +1482,141 @@ def api_os_workforce():
     })
 
 
+@app.route("/api/os/workforce/enriched")
+def api_os_workforce_enriched():
+    """Returns all 23 registered agents with real completed task counts, success rates, and current task title."""
+    err = check_auth()
+    if err:
+        return err
+    depts = ai_os_core._q("SELECT id, name, head_agent_id, description FROM ai_departments")
+    agents = ai_os_core._q(
+        """SELECT a.id, a.name, a.role, a.department_id, a.reports_to, a.system_prompt,
+                  a.preferred_task_type, a.assigned_provider, a.assigned_model,
+                  a.permissions_json, a.status, a.current_task_id, a.last_activity,
+                  (SELECT title FROM ai_tasks t WHERE t.id = a.current_task_id LIMIT 1) AS current_task_title,
+                  (SELECT COUNT(*) FROM ai_tasks t WHERE t.assigned_agent_id = a.id AND t.status = 'Completed') AS completed_count,
+                  (SELECT COUNT(*) FROM ai_tasks t WHERE t.assigned_agent_id = a.id AND t.status = 'Failed') AS failed_count,
+                  (SELECT COUNT(*) FROM ai_tasks t WHERE t.assigned_agent_id = a.id) AS total_tasks
+           FROM ai_agents a"""
+    )
+    return jsonify({
+        "departments": [
+            {"id": d[0], "name": d[1], "head_agent_id": d[2], "description": d[3]}
+            for d in depts
+        ],
+        "agents": [
+            {
+                "id": a[0],
+                "name": a[1],
+                "role": a[2],
+                "department_id": a[3],
+                "reports_to": a[4],
+                "preferred_task_type": a[6],
+                "assigned_provider": a[7],
+                "assigned_model": a[8],
+                "permissions": json.loads(a[9]) if a[9] else [],
+                "status": a[10],
+                "current_task_id": a[11],
+                "current_task_title": a[13] or "",
+                "last_activity": a[12],
+                "completed_tasks": a[14] or 0,
+                "failed_tasks": a[15] or 0,
+                "total_tasks": a[16] or 0,
+                "success_rate": round((a[14] / (a[14] + a[15])) * 100, 1) if (a[14] + a[15]) > 0 else None,
+            }
+            for a in agents
+        ],
+    })
+
+
+@app.route("/api/os/agents/<agent_id>/profile")
+def api_os_agent_profile(agent_id):
+    """Returns full enterprise profile for a single registered agent."""
+    err = check_auth()
+    if err:
+        return err
+    ag = ai_os_core._q(
+        """SELECT id, name, role, department_id, reports_to, system_prompt,
+                  preferred_task_type, assigned_provider, assigned_model,
+                  permissions_json, status, current_task_id, last_activity
+           FROM ai_agents WHERE id = ?""",
+        (agent_id,),
+        one=True,
+    )
+    if not ag:
+        return jsonify({"error": "Agent not found."}), 404
+
+    dept = ai_os_core._q("SELECT name FROM ai_departments WHERE id = ?", (ag[3],), one=True)
+    tasks = ai_os_core._q(
+        """SELECT id, title, priority, status, progress, result_text, error_text, updated_at
+           FROM ai_tasks WHERE assigned_agent_id = ? ORDER BY created_at DESC LIMIT 20""",
+        (agent_id,),
+    )
+    msgs = ai_os_core._q(
+        """SELECT id, task_id, from_agent_id, to_agent_id, msg_type, content, ts
+           FROM ai_agent_messages WHERE from_agent_id = ? OR to_agent_id = ?
+           ORDER BY id DESC LIMIT 25""",
+        (agent_id, agent_id),
+    )
+    perf = ai_os_core._q(
+        """SELECT COUNT(*),
+                  SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END),
+                  COALESCE(AVG(latency_ms), 0),
+                  COALESCE(SUM(input_tokens + output_tokens), 0),
+                  COALESCE(SUM(est_cost_usd), 0)
+           FROM ai_usage_logs WHERE agent_id = ?""",
+        (agent_id,),
+        one=True,
+    )
+    completed = sum(1 for t in tasks if t[3] == "Completed")
+    failed = sum(1 for t in tasks if t[3] == "Failed")
+
+    routed_prov, routed_model = ai_os_core.AIProviderManager.route(ag[6], ag[7], ag[8])
+
+    return jsonify({
+        "agent": {
+            "id": ag[0],
+            "name": ag[1],
+            "role": ag[2],
+            "department_id": ag[3],
+            "department_name": dept[0] if dept else ag[3],
+            "reports_to": ag[4],
+            "system_prompt": ag[5],
+            "preferred_task_type": ag[6],
+            "assigned_provider": ag[7] or routed_prov or "Not connected",
+            "assigned_model": ag[8] or routed_model or "Unavailable",
+            "permissions": json.loads(ag[9]) if ag[9] else [],
+            "status": ag[10],
+            "current_task_id": ag[11],
+            "last_activity": ag[12],
+        },
+        "stats": {
+            "completed_tasks": completed,
+            "failed_tasks": failed,
+            "success_rate": round((completed / (completed + failed)) * 100, 1) if (completed + failed) > 0 else None,
+            "total_calls": perf[0] or 0,
+            "ok_calls": perf[1] or 0,
+            "avg_latency_ms": int(perf[2] or 0),
+            "total_tokens": perf[3] or 0,
+            "est_cost_usd": round(perf[4] or 0, 5),
+        },
+        "task_history": [
+            {
+                "id": t[0], "title": t[1], "priority": t[2], "status": t[3],
+                "progress": t[4], "result_text": t[5], "error_text": t[6], "updated_at": t[7],
+            }
+            for t in tasks
+        ],
+        "communication_history": [
+            {
+                "id": m[0], "task_id": m[1], "from": m[2], "to": m[3],
+                "type": m[4], "content": m[5], "ts": m[6],
+            }
+            for m in msgs
+        ],
+    })
+
+
 @app.route("/api/os/tasks", methods=["GET", "POST"])
 def api_os_tasks():
     err = check_auth()
