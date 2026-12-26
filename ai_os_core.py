@@ -266,7 +266,7 @@ def _maybe_create_approval(task_id, agent_id, title, result_text):
 
 
 # ==============================================================================
-# MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER
+# MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER (Retry + Fallback Korumalı)
 # ==============================================================================
 class AIProviderManager:
     @staticmethod
@@ -303,72 +303,107 @@ class AIProviderManager:
         return first[0], first[1]
 
     @staticmethod
-    def call(provider, model, system_prompt, user_prompt, agent_id="ceo", task_id=None, temperature=0.35):
-        t0 = time.time()
-        in_tok, out_tok = 0, 0
-        try:
-            if provider == "anthropic":
-                r = requests.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": _env("ANTHROPIC_API_KEY"),
-                        "anthropic-version": "2023-06-01",
-                        "content-type": "application/json",
-                    },
-                    data=json.dumps({
-                        "model": model,
-                        "max_tokens": 1800,
-                        "temperature": temperature,
-                        "system": system_prompt,
-                        "messages": [{"role": "user", "content": user_prompt}],
-                    }, ensure_ascii=False).encode("utf-8"),
-                    timeout=55,
-                )
-                r.raise_for_status()
-                d = json.loads(r.content.decode("utf-8", errors="replace"))
-                text = "".join(b.get("text", "") for b in (d.get("content") or []) if b.get("type") == "text")
-                usage = d.get("usage") or {}
-                in_tok = int(usage.get("input_tokens") or 0)
-                out_tok = int(usage.get("output_tokens") or 0)
-            else:
-                base = "https://generativelanguage.googleapis.com/v1beta/openai" if provider == "gemini" else "https://api.openai.com/v1"
-                key = _env("GEMINI_API_KEY") if provider == "gemini" else _env("OPENAI_API_KEY")
-                r = requests.post(
-                    base.rstrip("/") + "/chat/completions",
-                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"},
-                    data=json.dumps({
-                        "model": model,
-                        "temperature": temperature,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    }, ensure_ascii=False).encode("utf-8"),
-                    timeout=55,
-                )
-                r.raise_for_status()
-                d = json.loads(r.content.decode("utf-8", errors="replace"))
-                text = (d["choices"][0]["message"].get("content") or "").strip()
-                usage = d.get("usage") or {}
-                in_tok = int(usage.get("prompt_tokens") or 0)
-                out_tok = int(usage.get("completion_tokens") or 0)
+    def _single_call(provider, model, system_prompt, user_prompt, temperature=0.35, max_retries=3):
+        """Tek bir sağlayıcıyı geçici 429/500/502/503/504 hatalarına karşı otomatik retry ile çağırır."""
+        last_err = None
+        for attempt in range(max_retries):
+            try:
+                if provider == "anthropic":
+                    r = requests.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": _env("ANTHROPIC_API_KEY"),
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
+                        data=json.dumps({
+                            "model": model,
+                            "max_tokens": 1800,
+                            "temperature": temperature,
+                            "system": system_prompt,
+                            "messages": [{"role": "user", "content": user_prompt}],
+                        }, ensure_ascii=False).encode("utf-8"),
+                        timeout=55,
+                    )
+                    if r.status_code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    r.raise_for_status()
+                    d = json.loads(r.content.decode("utf-8", errors="replace"))
+                    text = "".join(b.get("text", "") for b in (d.get("content") or []) if b.get("type") == "text")
+                    usage = d.get("usage") or {}
+                    return text, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
+                else:
+                    base = "https://generativelanguage.googleapis.com/v1beta/openai" if provider == "gemini" else "https://api.openai.com/v1"
+                    key = _env("GEMINI_API_KEY") if provider == "gemini" else _env("OPENAI_API_KEY")
+                    r = requests.post(
+                        base.rstrip("/") + "/chat/completions",
+                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"},
+                        data=json.dumps({
+                            "model": model,
+                            "temperature": temperature,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                        }, ensure_ascii=False).encode("utf-8"),
+                        timeout=55,
+                    )
+                    if r.status_code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    r.raise_for_status()
+                    d = json.loads(r.content.decode("utf-8", errors="replace"))
+                    text = (d["choices"][0]["message"].get("content") or "").strip()
+                    usage = d.get("usage") or {}
+                    return text, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+            except requests.RequestException as e:
+                last_err = e
+                if attempt < max_retries - 1:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+        raise last_err
 
-            latency = int((time.time() - t0) * 1000)
-            est_cost = round(((in_tok + out_tok) / 1_000_000) * 0.5, 6)
-            _exec(
-                """INSERT INTO ai_usage_logs(task_id, agent_id, provider, model, input_tokens, output_tokens, est_cost_usd, latency_ms, status, ts)
-                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                (task_id, agent_id, provider, model, in_tok, out_tok, est_cost, latency, "ok", time.time()),
-            )
-            return {"ok": True, "text": text, "provider": provider, "model": model, "latency_ms": latency, "tokens": in_tok + out_tok}
-        except Exception as e:
-            latency = int((time.time() - t0) * 1000)
-            _exec(
-                """INSERT INTO ai_usage_logs(task_id, agent_id, provider, model, latency_ms, status, error_text, ts)
-                   VALUES(?,?,?,?,?,?,?,?)""",
-                (task_id, agent_id, provider, model, latency, "error", str(e)[:200], time.time()),
-            )
-            return {"ok": False, "error": str(e)[:160], "provider": provider, "model": model}
+    @staticmethod
+    def call(provider, model, system_prompt, user_prompt, agent_id="ceo", task_id=None, temperature=0.35):
+        """Ana sağlayıcıyı retry ile çağırır; başarısız olursa diğer bağlı sağlayıcılara (fallback) otomatik geçer."""
+        candidates = [(provider, model)]
+        for p in AIProviderManager.available_providers():
+            if p["provider"] != provider:
+                candidates.append((p["provider"], p["model"]))
+
+        last_error = "Aktif AI sağlayıcı bulunamadı."
+        for cand_prov, cand_model in candidates:
+            t0 = time.time()
+            try:
+                text, in_tok, out_tok = AIProviderManager._single_call(
+                    cand_prov, cand_model, system_prompt, user_prompt, temperature=temperature, max_retries=3
+                )
+                latency = int((time.time() - t0) * 1000)
+                est_cost = round(((in_tok + out_tok) / 1_000_000) * 0.5, 6)
+                _exec(
+                    """INSERT INTO ai_usage_logs(task_id, agent_id, provider, model, input_tokens, output_tokens, est_cost_usd, latency_ms, status, ts)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    (task_id, agent_id, cand_prov, cand_model, in_tok, out_tok, est_cost, latency, "ok", time.time()),
+                )
+                return {
+                    "ok": True,
+                    "text": text,
+                    "provider": cand_prov,
+                    "model": cand_model,
+                    "latency_ms": latency,
+                    "tokens": in_tok + out_tok,
+                }
+            except Exception as e:
+                latency = int((time.time() - t0) * 1000)
+                last_error = str(e)[:180]
+                _exec(
+                    """INSERT INTO ai_usage_logs(task_id, agent_id, provider, model, latency_ms, status, error_text, ts)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (task_id, agent_id, cand_prov, cand_model, latency, "error", last_error, time.time()),
+                )
+
+        return {"ok": False, "error": last_error, "provider": provider, "model": model}
 
 
 # ==============================================================================
@@ -471,9 +506,9 @@ def run_board_meeting(topic, participant_ids=None):
         _exec(
             """INSERT INTO ai_board_contributions(session_id, agent_id, agent_name, role, contribution, provider, model, ts)
                VALUES(?,?,?,?,?,?,?,?)""",
-            (sid, ag[0], ag[1], ag[2], text, prov, model, time.time()),
+            (sid, ag[0], ag[1], ag[2], text, res.get("provider", prov), res.get("model", model), time.time()),
         )
-        contributions.append({"agent_id": ag[0], "name": ag[1], "role": ag[2], "provider": prov, "model": model, "text": text})
+        contributions.append({"agent_id": ag[0], "name": ag[1], "role": ag[2], "provider": res.get("provider", prov), "model": res.get("model", model), "text": text})
 
     ceo_prov, ceo_model = AIProviderManager.route("ceo")
     ceo_summary = "Sağlayıcı bağlı değil."
