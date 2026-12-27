@@ -6,10 +6,8 @@
   <title>AI Business Partner 2.0 — Holmesburg, PA</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" defer></script>
   <style>
     :root {
       --bg: #0B0D10; --bg-2: #11151A; --side: #101318; --elev: #171C23;
@@ -502,11 +500,11 @@
 </div>
 
 <script>
-marked.setOptions({ breaks: true, gfm: true });
 let currentConv = null;
 let leafletMap = null;
 let mapMarkersLayer = null;
 let mapCircleLayer = null;
+let _leafletPromise = null;
 let cartoApiKey = "";
 let activeIntelReport = null;
 let _wfCache = { departments: [], agents: [] };
@@ -535,8 +533,11 @@ const TOOL_LABELS = {
 };
 
 function renderMd(raw) {
-  const html = marked.parse(raw || "");
-  return DOMPurify.sanitize(html, { ADD_ATTR: ["target"] });
+  if (window.marked) {
+    const html = marked.parse(raw || "");
+    return window.DOMPurify ? DOMPurify.sanitize(html, { ADD_ATTR: ["target"] }) : html;
+  }
+  return esc(raw || "");
 }
 
 function showView(id, btn) {
@@ -544,7 +545,7 @@ function showView(id, btn) {
   if (btn) btn.classList.add("active");
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
   document.getElementById("view-" + id).classList.add("active");
-  if (id === "map") { initMap(); loadMapLeads(); }
+  if (id === "map") { initMap().then(() => loadMapLeads()); }
   if (id === "intel") loadIntelCenter();
   if (id === "command") loadCommandCenter();
   if (id === "lounge") loadLounge();
@@ -556,7 +557,26 @@ function showView(id, btn) {
   if (id === "settings") loadSettings();
 }
 
-function initMap() {
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (_leafletPromise) return _leafletPromise;
+  _leafletPromise = new Promise((resolve, reject) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+    document.head.appendChild(css);
+
+    const js = document.createElement("script");
+    js.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    js.onload = () => resolve();
+    js.onerror = () => reject(new Error("Leaflet yüklenemedi"));
+    document.head.appendChild(js);
+  });
+  return _leafletPromise;
+}
+
+async function initMap() {
+  await loadLeaflet();
   if (leafletMap) {
     setTimeout(() => leafletMap.invalidateSize(), 120);
     return;
@@ -573,7 +593,7 @@ function initMap() {
 }
 
 async function loadMapLeads() {
-  if (!leafletMap) initMap();
+  await initMap();
   const radius = document.getElementById("map-radius").value;
   const flt = document.getElementById("map-filter").value;
   const d = await fetch(`/api/map/leads?radius=${encodeURIComponent(radius)}&filter=${encodeURIComponent(flt)}`).then(r => r.json());
@@ -896,6 +916,7 @@ async function sendStream() {
   let queue = [];
   let writing = false;
   let started = false;
+  let lastRender = 0;
 
   const flushQueue = () => new Promise(resolve => {
     if (writing) return resolve();
@@ -903,17 +924,23 @@ async function sendStream() {
     const step = () => {
       if (queue.length > 0) {
         if (!started) { fullRaw = ""; started = true; }
-        const take = queue.length > 180 ? 8 : (queue.length > 60 ? 4 : 2);
+        const take = queue.length > 180 ? 14 : (queue.length > 60 ? 6 : 3);
         fullRaw += queue.splice(0, take).join("");
+        const now = performance.now();
+        if (now - lastRender >= 90 || queue.length === 0) {
+          mdEl.innerHTML = renderMd(fullRaw);
+          sc.scrollTop = sc.scrollHeight;
+          lastRender = now;
+        }
+        requestAnimationFrame(step);
+      } else {
         mdEl.innerHTML = renderMd(fullRaw);
         sc.scrollTop = sc.scrollHeight;
-        setTimeout(step, 18);
-      } else {
         writing = false;
         resolve();
       }
     };
-    step();
+    requestAnimationFrame(step);
   });
 
   try {
@@ -1512,7 +1539,24 @@ async function loungeSend() {
         `<div class="card" style="padding:7px;margin-bottom:5px;font-size:11.5px;"><strong>${esc(m.source_type)}</strong>: ${esc(m.snippet)}</div>`
       ).join("");
     }
-    await loungeOpenRoom(_lgRoomId);
+
+    // Tüm odayı yeniden çekmek yerine dönen yönetici yanıtlarını doğrudan DOM'a ekle
+    (res.replies || []).forEach(m => {
+      const safeContent = encodeURIComponent(m.content || "");
+      const el = document.createElement("div");
+      el.style.cssText = "align-self:flex-start;max-width:88%;background:var(--bg-2);border:1px solid var(--border);border-radius:11px;padding:11px 14px;";
+      el.innerHTML = `
+        <div class="row" style="justify-content:space-between;gap:12px;margin-bottom:4px;">
+          <strong style="font-size:12.5px;color:#7DA2FF;">${esc(m.author_name)} <span class="meta" style="font-weight:400;">${esc(m.author_role || '')}</span></strong>
+          <span class="meta" style="font-size:10.5px;">${esc(wfFmtTime(m.created_at))}</span>
+        </div>
+        <div class="md-body" style="font-size:13.5px;">${renderMd(m.content)}</div>
+        <div class="msg-actions">
+          <button class="act-btn" onclick="loungeSaveDecision('${esc(m.id)}', '${safeContent}')">Save as Company Decision</button>
+        </div>`;
+      box.appendChild(el);
+    });
+    box.scrollTop = box.scrollHeight;
   } catch (e) {
     typingEl.remove();
     const errEl = document.createElement("div");
@@ -1588,8 +1632,11 @@ async function loungeSearch(q) {
   ).join("");
 }
 
-checkHealth();
-newChat();
+window.addEventListener("DOMContentLoaded", () => {
+  if (window.marked) marked.setOptions({ breaks: true, gfm: true });
+  checkHealth();
+  newChat();
+});
 </script>
 </body>
 </html>
