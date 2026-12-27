@@ -1969,5 +1969,86 @@ def api_lounge_backup():
     return jsonify({"ok": True, "backup_path": path})
 
 
+# ==============================================================================
+# AI ENGINE 2.0 ROUTES (Additive — Persistent Queue, Orchestrator & Metrics)
+# ==============================================================================
+import ai_engine_v2
+from ai_provider_manager import provider_manager
+
+
+@app.route("/api/engine2/enqueue", methods=["POST"])
+def api_engine2_enqueue():
+    err = check_auth()
+    if err:
+        return err
+    d = request.get_json(silent=True) or {}
+    title = str(d.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "Görev başlığı (title) gerekli."}), 400
+    return jsonify(ai_engine_v2.enqueue_task(
+        title=title,
+        description=d.get("description", ""),
+        agent_id=d.get("agent_id"),
+        priority=int(d.get("priority", 5)),
+        task_type=d.get("task_type"),
+        idempotency_key=d.get("idempotency_key"),
+    ))
+
+
+@app.route("/api/engine2/tasks")
+def api_engine2_tasks():
+    err = check_auth()
+    if err:
+        return err
+    status = request.args.get("status") or None
+    limit = int(request.args.get("limit", 30))
+    return jsonify({
+        "stats": ai_engine_v2.queue_stats(),
+        "tasks": ai_engine_v2.list_tasks(status=status, limit=limit),
+    })
+
+
+@app.route("/api/engine2/tasks/<task_id>")
+def api_engine2_task_detail(task_id):
+    err = check_auth()
+    if err:
+        return err
+    task = ai_engine_v2.get_task(task_id)
+    if not task:
+        return jsonify({"error": "Görev bulunamadı."}), 404
+    return jsonify(task)
+
+
+@app.route("/api/engine2/tasks/<task_id>/cancel", methods=["POST"])
+def api_engine2_task_cancel(task_id):
+    err = check_auth()
+    if err:
+        return err
+    return jsonify(ai_engine_v2.cancel_task(task_id))
+
+
+@app.route("/api/engine2/tick", methods=["POST"])
+def api_engine2_tick():
+    err = check_auth()
+    if err:
+        return err
+    worker_id = (request.get_json(silent=True) or {}).get("worker_id") or "e2-worker-http"
+    return jsonify(ai_engine_v2.process_one_tick(worker_id=worker_id))
+
+
+@app.route("/api/health/metrics")
+def api_health_metrics():
+    err = check_auth()
+    if err:
+        return err
+    return jsonify({
+        "ok": True,
+        "timestamp": time.time(),
+        "os_paused": ai_os_core.is_os_paused(),
+        "providers": provider_manager.health_snapshot(),
+        "engine2_queue": ai_engine_v2.queue_stats(),
+    })
+
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
