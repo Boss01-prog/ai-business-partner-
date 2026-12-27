@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import ai_os_core
 
@@ -154,12 +155,16 @@ def get_lounge_db():
     with _lounge_lock:
         first = key not in _lounge_inited
         _lounge_inited.add(key)
+
+    pool_obj = None
     if use_pg:
-        raw = ai_os_core.psycopg2.connect(key)
+        raw, pool_obj = ai_os_core._get_pg_conn(key)
         con = ai_os_core._PGConnWrap(raw)
     else:
-        con = sqlite3.connect(key, timeout=20)
-        con.execute('PRAGMA encoding = "UTF-8"')
+        raw = sqlite3.connect(key, timeout=20)
+        raw.execute('PRAGMA encoding = "UTF-8"')
+        con = raw
+
     try:
         if first:
             if not use_pg:
@@ -181,8 +186,18 @@ def get_lounge_db():
                     )
         yield con
         con.commit()
+    except Exception:
+        if use_pg and raw is not None:
+            try:
+                raw.rollback()
+            except Exception:
+                pass
+        raise
     finally:
-        con.close()
+        if use_pg and pool_obj is not None:
+            pool_obj.putconn(raw)
+        else:
+            raw.close()
 
 
 def _q(sql, args=(), one=False):
@@ -218,27 +233,42 @@ def backup_database():
 # ROOMS & PARTICIPANTS
 # ==============================================================================
 def list_rooms(include_archived=False, search=""):
-    sql = "SELECT id, title, description, room_type, project_tag, access_mode, is_archived, created_at, last_activity_at FROM conversation_rooms WHERE 1=1"
+    sql = """
+        SELECT r.id, r.title, r.description, r.room_type, r.project_tag, r.access_mode,
+               r.is_archived, r.created_at, r.last_activity_at,
+               COALESCE(p.pcount, 0), COALESCE(m.mcount, 0)
+        FROM conversation_rooms r
+        LEFT JOIN (
+            SELECT room_id, COUNT(*) AS pcount
+            FROM conversation_participants
+            WHERE is_active=1
+            GROUP BY room_id
+        ) p ON p.room_id = r.id
+        LEFT JOIN (
+            SELECT room_id, COUNT(*) AS mcount
+            FROM conversation_messages
+            GROUP BY room_id
+        ) m ON m.room_id = r.id
+        WHERE 1=1
+    """
     args = []
     if not include_archived:
-        sql += " AND is_archived=0"
+        sql += " AND r.is_archived=0"
     if search.strip():
-        sql += " AND (LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(project_tag) LIKE ?)"
+        sql += " AND (LOWER(r.title) LIKE ? OR LOWER(r.description) LIKE ? OR LOWER(r.project_tag) LIKE ?)"
         like = f"%{search.strip().lower()}%"
         args.extend([like, like, like])
-    sql += " ORDER BY CASE WHEN id='exec-lounge' THEN 0 ELSE 1 END, last_activity_at DESC"
+    sql += " ORDER BY CASE WHEN r.id='exec-lounge' THEN 0 ELSE 1 END, r.last_activity_at DESC"
     rows = _q(sql, tuple(args))
-    out = []
-    for r in rows:
-        pcount = _q("SELECT COUNT(*) FROM conversation_participants WHERE room_id=? AND is_active=1", (r[0],), one=True)[0]
-        mcount = _q("SELECT COUNT(*) FROM conversation_messages WHERE room_id=?", (r[0],), one=True)[0]
-        out.append({
+    return [
+        {
             "id": r[0], "title": r[1], "description": r[2], "room_type": r[3],
             "project_tag": r[4], "access_mode": r[5], "is_archived": bool(r[6]),
             "created_at": r[7], "last_activity_at": r[8],
-            "participant_count": pcount, "message_count": mcount,
-        })
-    return out
+            "participant_count": r[9], "message_count": r[10],
+        }
+        for r in rows
+    ]
 
 
 def create_room(title, description="", room_type="project", project_tag="", agent_ids=None, created_by="founder"):
@@ -363,7 +393,7 @@ def retrieve_company_memory(query_text, exclude_room_id=None, limit=5):
 
 
 # ==============================================================================
-# MESSAGES (Append-Only + Revision History + Search + Pagination)
+# MESSAGES (Append-Only + Revision History + Search + Pagination, No N+1)
 # ==============================================================================
 def list_messages(room_id, limit=50, offset=0):
     rows = _q(
@@ -374,29 +404,40 @@ def list_messages(room_id, limit=50, offset=0):
            WHERE room_id=? ORDER BY created_at ASC LIMIT ? OFFSET ?""",
         (room_id, max(1, min(200, int(limit))), max(0, int(offset))),
     )
-    msgs = []
-    for r in rows:
-        atts = _q(
-            "SELECT id, original_filename, mime_type, size_bytes FROM message_attachments WHERE message_id=?",
-            (r[0],),
-        )
-        mem_refs = _q(
-            "SELECT source_room_id, source_message_id, source_decision_id, snippet FROM conversation_memory_references WHERE message_id=?",
-            (r[0],),
-        )
-        msgs.append({
+    if not rows:
+        return []
+
+    msg_ids = [r[0] for r in rows]
+    placeholders = ",".join("?" for _ in msg_ids)
+
+    atts_by_msg = {mid: [] for mid in msg_ids}
+    for a in _q(
+        f"SELECT message_id, id, original_filename, mime_type, size_bytes FROM message_attachments WHERE message_id IN ({placeholders})",
+        tuple(msg_ids),
+    ):
+        atts_by_msg[a[0]].append({"id": a[1], "filename": a[2], "mime_type": a[3], "size_bytes": a[4]})
+
+    mems_by_msg = {mid: [] for mid in msg_ids}
+    for m in _q(
+        f"SELECT message_id, source_room_id, source_message_id, source_decision_id, snippet FROM conversation_memory_references WHERE message_id IN ({placeholders})",
+        tuple(msg_ids),
+    ):
+        mems_by_msg[m[0]].append({
+            "source_room_id": m[1], "source_message_id": m[2], "source_decision_id": m[3], "snippet": m[4]
+        })
+
+    return [
+        {
             "id": r[0], "room_id": r[1], "parent_message_id": r[2],
             "author_type": r[3], "author_id": r[4], "author_name": r[5], "author_role": r[6],
             "content": r[7], "message_type": r[8], "reply_mode": r[9],
             "provider": r[10], "model": r[11], "task_ref_id": r[12], "decision_ref_id": r[13],
             "edited_at": r[14], "created_at": r[15],
-            "attachments": [{"id": a[0], "filename": a[1], "mime_type": a[2], "size_bytes": a[3]} for a in atts],
-            "memory_refs": [
-                {"source_room_id": m[0], "source_message_id": m[1], "source_decision_id": m[2], "snippet": m[3]}
-                for m in mem_refs
-            ],
-        })
-    return msgs
+            "attachments": atts_by_msg.get(r[0], []),
+            "memory_refs": mems_by_msg.get(r[0], []),
+        }
+        for r in rows
+    ]
 
 
 def edit_message_with_revision(message_id, new_content, actor="founder", reason="edit"):
@@ -437,7 +478,7 @@ def search_history(query, room_id=None, limit=30):
 
 
 # ==============================================================================
-# REAL MULTI-AGENT CONVERSATION ENGINE (@Everyone, @AI CEO & Cross-Talk)
+# REAL MULTI-AGENT CONVERSATION ENGINE (@Everyone, @AI CEO & Parallel Cross-Talk)
 # ==============================================================================
 def _resolve_target_agents(room_id, content, reply_mode="auto", selected_agent_ids=None):
     active = get_room_participants(room_id, active_only=True)
@@ -540,24 +581,20 @@ def post_message_and_respond(room_id, content, reply_mode="auto", selected_agent
     targets = _resolve_target_agents(room_id, content, reply_mode=reply_mode, selected_agent_ids=selected_agent_ids)
     replies = []
 
-    for agent_id in targets:
+    def _call_single_agent(agent_id, prior_summary=""):
         ag = _q(
             "SELECT id, name, role, system_prompt, preferred_task_type, assigned_provider, assigned_model FROM ai_agents WHERE id=?",
             (agent_id,),
             one=True,
         )
         if not ag:
-            continue
+            return None
         prov, model = ai_os_core.AIProviderManager.route(ag[4], ag[5], ag[6])
         if not prov:
-            continue
+            return None
 
         ai_os_core._set_agent_state(ag[0], "Working", room_id)
-        prior_this_turn = "\n".join(
-            f"[{r['author_name']} — {r['author_role']}]: {r['content'][:600]}"
-            for r in replies
-        )
-        is_ceo_wrap = (ag[0] == "ceo" and len(replies) > 0)
+        is_ceo_wrap = (ag[0] == "ceo" and bool(prior_summary))
         ceo_instruction = (
             "\nAs AI CEO, directly synthesize the executives' viewpoints above, call out genuine disagreements between them, "
             "and deliver a clear final management evaluation for the Founder."
@@ -568,7 +605,7 @@ def post_message_and_respond(room_id, content, reply_mode="auto", selected_agent
             f"Recent Room History:\n{history_text}\n\n"
             f"Retrieved Company Memory (cite when relevant):\n{mem_block}\n"
             f"{att_context}\n"
-            f"{f'Live Discussion Earlier In This Turn (RESPOND DIRECTLY TO YOUR PEERS):\n{prior_this_turn}\n\n' if prior_this_turn else ''}"
+            f"{f'Live Discussion Earlier In This Turn (RESPOND DIRECTLY TO YOUR PEERS):\n{prior_summary}\n\n' if prior_summary else ''}"
             f"Latest Founder Message:\n{content}\n\n"
             "Respond naturally in Turkish from your own executive role. "
             "If another executive spoke above, explicitly reference them by name — agree, push back, or raise a risk/counter-point. "
@@ -592,12 +629,38 @@ def post_message_and_respond(room_id, content, reply_mode="auto", selected_agent
             (rmsg_id, room_id, founder_msg_id, ag[0], ag[1], ag[2], reply_text, reply_mode, res.get("provider", prov), res.get("model", model), rts),
         )
         _exec("UPDATE conversation_rooms SET last_activity_at=? WHERE id=?", (rts, room_id))
-        replies.append({
+        return {
             "id": rmsg_id, "room_id": room_id, "parent_message_id": founder_msg_id,
             "author_type": "agent", "author_id": ag[0], "author_name": ag[1], "author_role": ag[2],
             "content": reply_text, "provider": res.get("provider", prov), "model": res.get("model", model),
             "created_at": rts,
-        })
+        }
+
+    # Önce CEO dışındaki yöneticileri paralel çalıştır, ardından CEO varsa özetlet
+    has_ceo = "ceo" in targets and len(targets) > 1
+    peer_targets = [t for t in targets if t != "ceo"] if has_ceo else targets
+
+    if len(peer_targets) > 1:
+        with ThreadPoolExecutor(max_workers=min(6, len(peer_targets))) as ex:
+            futures = [ex.submit(_call_single_agent, aid) for aid in peer_targets]
+            for fut in as_completed(futures):
+                item = fut.result()
+                if item:
+                    replies.append(item)
+    else:
+        for aid in peer_targets:
+            item = _call_single_agent(aid)
+            if item:
+                replies.append(item)
+
+    if has_ceo:
+        prior_text = "\n".join(
+            f"[{r['author_name']} — {r['author_role']}]: {r['content'][:600]}"
+            for r in replies
+        )
+        ceo_item = _call_single_agent("ceo", prior_summary=prior_text)
+        if ceo_item:
+            replies.append(ceo_item)
 
     return {
         "founder_message": {
