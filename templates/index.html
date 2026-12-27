@@ -314,6 +314,39 @@
             <div id="os-messages-list" style="margin-top:10px;display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;"></div>
           </div>
         </div>
+
+        <!-- AI ENGINE 2.0 PANEL (Persistent Queue & Provider Health) -->
+        <div class="card" style="margin-top:14px;border-color:rgba(79,124,255,0.4);">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <div>
+              <h4 style="margin:0;">AI Engine 2.0 — Kalıcı Görev Kuyruğu &amp; Sağlayıcı Sağlığı</h4>
+              <div class="meta">Orchestrator kuyruğu, circuit breaker ve ücretsiz worker kontrolü</div>
+            </div>
+            <div class="row">
+              <button class="btn-ghost" style="padding:4px 9px;font-size:11.5px;" onclick="loadEngine2Panel()">Yenile</button>
+              <button class="btn" style="padding:5px 11px;font-size:12px;" onclick="engine2Tick()">Worker Çalıştır (1 Adım)</button>
+            </div>
+          </div>
+
+          <div id="e2-providers" class="row" style="gap:6px;margin-bottom:10px;"></div>
+          <div id="e2-stats" class="row" style="gap:6px;margin-bottom:12px;"></div>
+
+          <div class="row" style="margin-bottom:10px;">
+            <input id="e2-title" placeholder="Engine 2.0 görev başlığı..." style="flex:1;min-width:200px;">
+            <input id="e2-desc" placeholder="Kısa açıklama / talimat..." style="flex:1.2;min-width:200px;">
+            <select id="e2-prio">
+              <option value="1">Acil (1)</option>
+              <option value="3">Yüksek (3)</option>
+              <option value="5" selected>Normal (5)</option>
+              <option value="8">Düşük (8)</option>
+            </select>
+            <button class="btn" onclick="engine2Enqueue()">Kuyruğa Ekle</button>
+          </div>
+
+          <div id="e2-tasks-list" style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;">
+            <div class="meta">Yükleniyor...</div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1173,6 +1206,8 @@ async function loadCommandCenter() {
       <div style="font-size:12.5px;margin-top:4px;white-space:pre-wrap;">${esc((m.content || "").slice(0, 380))}</div>
     </div>
   `).join("") || `<div class="meta">Henüz ajan mesajı yok.</div>`;
+
+  loadEngine2Panel();
 }
 
 async function toggleOsPause() {
@@ -1202,6 +1237,94 @@ async function createOsTask() {
   document.getElementById("os-task-desc").value = "";
   loadCommandCenter();
   setTimeout(loadCommandCenter, 3500);
+}
+
+/* ==========================================================================
+   AI ENGINE 2.0 PANEL (Persistent Queue, Orchestrator & Provider Health)
+   ========================================================================== */
+async function loadEngine2Panel() {
+  try {
+    const [metrics, qData] = await Promise.all([
+      fetch("/api/health/metrics").then(r => r.json()),
+      fetch("/api/engine2/tasks?limit=20").then(r => r.json())
+    ]);
+
+    const provs = metrics.providers || {};
+    const provEl = document.getElementById("e2-providers");
+    const provEntries = Object.entries(provs);
+    if (provEl) {
+      provEl.innerHTML = provEntries.length
+        ? provEntries.map(([name, info]) => {
+            const healthy = info.healthy !== false && info.state !== "open";
+            return `<span class="pill ${healthy ? 'ok' : 'bad'}">${esc(name)}: ${healthy ? 'Sağlıklı' : 'Devre Dışı (Breaker)'}</span>`;
+          }).join("")
+        : `<span class="meta">Sağlayıcı metrikleri bekleniyor.</span>`;
+    }
+
+    const st = qData.stats || metrics.engine2_queue || {};
+    const stEl = document.getElementById("e2-stats");
+    if (stEl) {
+      stEl.innerHTML = `
+        <span class="pill warn">Bekleyen: ${st.pending || 0}</span>
+        <span class="pill">Çalışan: ${st.running || 0}</span>
+        <span class="pill ok">Tamamlanan: ${st.completed || 0}</span>
+        <span class="pill bad">Hatalı: ${st.failed || 0}</span>
+      `;
+    }
+
+    const tasks = qData.tasks || [];
+    const listEl = document.getElementById("e2-tasks-list");
+    if (listEl) {
+      listEl.innerHTML = tasks.length
+        ? tasks.map(t => `
+            <div class="card" style="padding:8px 10px;">
+              <div class="row" style="justify-content:space-between;">
+                <strong style="font-size:12.5px;">${esc(t.title || t.id)}</strong>
+                <div class="row" style="gap:6px;">
+                  <span class="pill ${t.status==='completed'?'ok':(t.status==='failed'?'bad':'warn')}" style="padding:1px 7px;font-size:10.5px;">${esc(t.status)}</span>
+                  ${t.status === 'pending' ? `<button class="btn-ghost" style="padding:2px 7px;font-size:10.5px;" onclick="engine2Cancel('${esc(t.id)}')">İptal</button>` : ''}
+                </div>
+              </div>
+              <div class="meta" style="margin-top:3px;">Ajan: ${esc(t.agent_id || 'auto')} • Öncelik: ${esc(t.priority)} • İlerleme: %${t.progress || 0}</div>
+              ${t.result_text ? `<div class="meta" style="color:var(--text);margin-top:4px;white-space:pre-wrap;">${esc((t.result_text || '').slice(0, 260))}</div>` : ''}
+            </div>`).join("")
+        : `<div class="meta">Kalıcı kuyrukta henüz görev yok.</div>`;
+    }
+  } catch (e) {
+    const listEl = document.getElementById("e2-tasks-list");
+    if (listEl) listEl.innerHTML = `<div class="meta" style="color:var(--bad);">Engine 2.0 verisi alınamadı: ${esc(e.message)}</div>`;
+  }
+}
+
+async function engine2Enqueue() {
+  const title = document.getElementById("e2-title").value.trim();
+  const description = document.getElementById("e2-desc").value.trim();
+  const priority = Number(document.getElementById("e2-prio").value || 5);
+  if (!title) return;
+  const res = await fetch("/api/engine2/enqueue", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, description, priority })
+  }).then(r => r.json());
+  if (res.error) { alert(res.error); return; }
+  document.getElementById("e2-title").value = "";
+  document.getElementById("e2-desc").value = "";
+  loadEngine2Panel();
+}
+
+async function engine2Tick() {
+  const res = await fetch("/api/engine2/tick", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ worker_id: "ui-manual-tick" })
+  }).then(r => r.json());
+  if (res.error) { alert(res.error); return; }
+  loadEngine2Panel();
+}
+
+async function engine2Cancel(taskId) {
+  await fetch(`/api/engine2/tasks/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
+  loadEngine2Panel();
 }
 
 /* ADVANCED AI WORKFORCE & PROFILE DRAWER */
@@ -1640,3 +1763,4 @@ window.addEventListener("DOMContentLoaded", () => {
 </script>
 </body>
 </html>
+```[cite: 5]
