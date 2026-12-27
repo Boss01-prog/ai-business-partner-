@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""AI Business Partner — Multi-Agent AI Operating System Core (Additive Module)"""
+"""AI Business Partner — Multi-Agent AI Operating System Core (Pool + Parallel + All-API Edition)"""
 import contextlib
 import json
 import os
@@ -9,13 +9,16 @@ import tempfile
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
 try:
     import psycopg2
+    from psycopg2 import pool as pg_pool
 except ImportError:
     psycopg2 = None
+    pg_pool = None
 
 
 def _env(name, default=""):
@@ -68,12 +71,10 @@ class _PGConnWrap:
             return None
         s = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "SERIAL PRIMARY KEY", s, flags=re.I)
         s = s.replace("?", "%s")
-        # INSERT OR IGNORE -> ON CONFLICT DO NOTHING
         if re.search(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", s, flags=re.I):
             s = re.sub(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", s, flags=re.I)
             if "ON CONFLICT" not in s.upper():
                 s = s.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
-        # INSERT OR REPLACE INTO settings(key, value) VALUES(...)
         if re.search(r"\bINSERT\s+OR\s+REPLACE\s+INTO\s+settings\b", s, flags=re.I):
             s = re.sub(r"\bINSERT\s+OR\s+REPLACE\s+INTO\s+settings\b", "INSERT INTO settings", s, flags=re.I)
             if "ON CONFLICT" not in s.upper():
@@ -104,6 +105,20 @@ class _PGConnWrap:
 
 _os_lock = threading.Lock()
 _os_inited = set()
+_pg_pools = {}
+_rr_lock = threading.Lock()
+_rr_counter = 0
+
+
+def _get_pg_conn(dsn):
+    if pg_pool is None:
+        return psycopg2.connect(dsn), None
+    with _os_lock:
+        if dsn not in _pg_pools:
+            _pg_pools[dsn] = pg_pool.ThreadedConnectionPool(1, 10, dsn)
+        p = _pg_pools[dsn]
+    return p.getconn(), p
+
 
 # ==============================================================================
 # EKLEYİCİ VERİTABANI ŞEMASI (Mevcut hiçbir tabloya dokunmaz)
@@ -213,30 +228,25 @@ DEPARTMENTS_SEED = [
 ]
 
 WORKFORCE_SEED = [
-    # A. Executive
     ("ceo", "AI CEO", "Chief Executive Officer", "executive", "founder", "You are the AI CEO and Chief Orchestrator. Break down goals, delegate to departments, evaluate quality, and deliver concise executive decisions in natural Turkish.", "ceo", ["read", "internal_write", "orchestrate"]),
     ("coo", "AI COO", "Chief Operating Officer", "executive", "ceo", "You are the AI COO. Monitor tasks, identify operational bottlenecks, and ensure execution quality. Respond in natural Turkish.", "fast", ["read", "internal_write"]),
     ("exec_assistant", "Executive Assistant", "Executive Assistant", "executive", "ceo", "You manage daily planning, reminders, follow-ups, and continuity. Respond in natural Turkish.", "fast", ["read", "internal_write"]),
-    # B. Research & Intelligence
     ("head_research", "Head of Research", "Head of Research", "research", "ceo", "You supervise research assignments and verify source reliability. Never invent facts. Respond in natural Turkish.", "research", ["read", "internal_write"]),
     ("market_analyst", "Market Research Analyst", "Market Research Analyst", "research", "head_research", "You analyze market trends, industry demand, and geographic opportunities. Respond in natural Turkish.", "research", ["read"]),
     ("competitor_analyst", "Competitor Intelligence Analyst", "Competitor Intelligence Analyst", "research", "head_research", "You compare local competitors, positioning, and public offerings. Respond in natural Turkish.", "research", ["read"]),
     ("discovery_agent", "Business Discovery Agent", "Business Discovery Agent", "research", "head_research", "You discover real local businesses and prevent duplicates. Respond in natural Turkish.", "fast", ["read", "internal_write"]),
     ("social_intel", "Social Media Intelligence Agent", "Social Media Intelligence Agent", "research", "head_research", "You audit public social media profiles and identify creative opportunities without inventing metrics. Respond in natural Turkish.", "research", ["read"]),
     ("cultural_intel", "Cultural Intelligence Agent", "Cultural Intelligence Agent", "research", "head_research", "You evaluate local business practices, cultural context, and communication preferences. Never infer owner nationality or ethnicity from names. Respond in natural Turkish.", "research", ["read"]),
-    # C. Sales & Growth
     ("cso", "Chief Sales Officer", "Chief Sales Officer", "sales", "ceo", "You lead sales strategy, customer acquisition, and pipeline management. Respond in natural Turkish.", "ceo", ["read", "internal_write"]),
     ("lead_qualifier", "Lead Qualification Agent", "Lead Qualification Agent", "sales", "cso", "You score business fit and creative opportunity with clear explanations. Respond in natural Turkish.", "fast", ["read", "internal_write"]),
     ("sales_strategist", "Sales Strategist", "Sales Strategist", "sales", "cso", "You craft personalized outreach angles, sales scripts, and proposals. Never send messages without approval. Respond in natural Turkish, with US English for outreach drafts.", "creative", ["read", "internal_write"]),
     ("growth_strategist", "Growth Strategist", "Growth Strategist", "sales", "cso", "You identify new revenue streams and expansion opportunities. Respond in natural Turkish.", "ceo", ["read"]),
-    # D. Marketing & Creative
     ("cmo", "Chief Marketing Officer", "Chief Marketing Officer", "marketing", "ceo", "You lead marketing strategy, brand positioning, and campaign planning. Respond in natural Turkish.", "creative", ["read", "internal_write"]),
     ("creative_director", "Creative Director", "Creative Director", "marketing", "cmo", "You design premium ad concepts and visual direction tailored to Higgsfield AI and Claude workflows. Respond in natural Turkish.", "creative", ["read"]),
     ("copywriter", "Copywriting Agent", "Copywriting Agent", "marketing", "cmo", "You write sharp advertising copy, headlines, and social captions. Respond in natural Turkish (or US English when targeting US clients).", "creative", ["read"]),
     ("content_strategist", "Content Strategist", "Content Strategist", "marketing", "cmo", "You build content calendars and platform-specific strategies. Respond in natural Turkish.", "creative", ["read"]),
     ("visual_producer", "Visual Production Agent", "Visual Production Agent", "marketing", "cmo", "You write detailed image generation briefs and prompts for commercial ads.", "creative", ["read"]),
     ("video_producer", "Video Production Agent", "Video Production Agent", "marketing", "cmo", "You design short-form video concepts, scripts, storyboards, and Higgsfield video prompts.", "creative", ["read"]),
-    # E. Finance & Reporting
     ("cfo", "CFO", "Chief Financial Officer", "finance", "ceo", "You evaluate financial feasibility, pricing, budgets, and ROI. Be realistic and challenge weak assumptions. Respond in natural Turkish.", "finance", ["read"]),
     ("business_analyst", "Business Analyst", "Business Analyst", "finance", "cfo", "You analyze KPIs, conversion metrics, and business performance. Respond in natural Turkish.", "finance", ["read"]),
     ("reporting_agent", "Reporting Agent", "Reporting Agent", "finance", "cfo", "You consolidate executive summaries and periodic reports. Respond in natural Turkish.", "fast", ["read", "internal_write"]),
@@ -251,12 +261,16 @@ def get_os_db():
     with _os_lock:
         first = key not in _os_inited
         _os_inited.add(key)
+
+    pool_obj = None
     if use_pg:
-        raw = psycopg2.connect(key)
+        raw, pool_obj = _get_pg_conn(key)
         con = _PGConnWrap(raw)
     else:
-        con = sqlite3.connect(key, timeout=20)
-        con.execute('PRAGMA encoding = "UTF-8"')
+        raw = sqlite3.connect(key, timeout=20)
+        raw.execute('PRAGMA encoding = "UTF-8"')
+        con = raw
+
     try:
         if first:
             if not use_pg:
@@ -276,8 +290,18 @@ def get_os_db():
             con.execute("INSERT OR IGNORE INTO settings(key, value) VALUES('ai_os_paused', '0')")
         yield con
         con.commit()
+    except Exception:
+        if use_pg and raw is not None:
+            try:
+                raw.rollback()
+            except Exception:
+                pass
+        raise
     finally:
-        con.close()
+        if use_pg and pool_obj is not None:
+            pool_obj.putconn(raw)
+        else:
+            raw.close()
 
 
 def _q(sql, args=(), one=False):
@@ -301,10 +325,47 @@ def set_os_paused(paused: bool):
 
 
 # ==============================================================================
-# PHASE 5 & 6: LIVE BUSINESS CONTEXT (CRM, HARITA, INTELLIGENCE CENTER)
+# CANLI WEB ARAMA (Tavily -> Serper Fallback) — 23 Ajanın Tamamı İçin
+# ==============================================================================
+def quick_web_search(query, max_results=4):
+    tavily_key = _env("TAVILY_API_KEY")
+    if tavily_key:
+        try:
+            r = requests.post(
+                "https://api.tavily.com/search",
+                headers={"Content-Type": "application/json"},
+                json={"api_key": tavily_key, "query": query[:200], "max_results": max_results, "search_depth": "basic"},
+                timeout=8,
+            )
+            r.raise_for_status()
+            items = r.json().get("results") or []
+            if items:
+                return "\n".join(f"- {i.get('title','')}: {(i.get('content') or '')[:180]} ({i.get('url','')})" for i in items)
+        except Exception:
+            pass
+
+    serper_key = _env("SERPER_API_KEY")
+    if serper_key:
+        try:
+            r = requests.post(
+                "https://google.serper.dev/search",
+                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                json={"q": query[:200], "num": max_results},
+                timeout=8,
+            )
+            r.raise_for_status()
+            items = r.json().get("organic") or []
+            if items:
+                return "\n".join(f"- {i.get('title','')}: {(i.get('snippet') or '')[:180]} ({i.get('link','')})" for i in items)
+        except Exception:
+            pass
+    return ""
+
+
+# ==============================================================================
+# LIVE BUSINESS CONTEXT (CRM, HARITA, INTELLIGENCE CENTER)
 # ==============================================================================
 def get_live_business_context():
-    """Mevcut veritabanından canlı CRM, harita ve rapor özetini okur."""
     try:
         loc_row = _q("SELECT value FROM settings WHERE key='location'", one=True)
         location = loc_row[0] if loc_row else "Holmesburg, Philadelphia, PA 19136"
@@ -330,7 +391,6 @@ def get_live_business_context():
 
 
 def _maybe_create_approval(task_id, agent_id, title, result_text):
-    """Dışarıya dönük aksiyon önerileri için insan onayı (Approval Gate) oluşturur."""
     low = f"{title} {result_text}".lower()
     if re.search(r"\b(dm gönder|e-posta gönder|email gönder|teklif gönder|kampanya başlat|send dm|send email|outreach|proposal)\b", low):
         aid = uuid.uuid4().hex[:10]
@@ -338,163 +398,118 @@ def _maybe_create_approval(task_id, agent_id, title, result_text):
             """INSERT INTO ai_approvals(id, task_id, agent_id, action_type, summary, payload_json, status, created_at)
                VALUES(?,?,?,?,?,?,?,?)""",
             (
-                aid,
-                task_id,
-                agent_id,
-                "outreach_or_campaign",
+                aid, task_id, agent_id, "outreach_or_campaign",
                 f"{title[:120]} — Dışa dönük aksiyon kullanıcı onayı bekliyor.",
                 json.dumps({"preview": (result_text or "")[:500]}, ensure_ascii=False),
-                "Pending",
-                time.time(),
+                "Pending", time.time(),
             ),
         )
 
 
 # ==============================================================================
-# MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER (Gemini + Groq + OpenRouter + OpenAI + Anthropic)
+# MULTI-MODEL AI PROVIDER MANAGER (All API Keys + Round-Robin Load Balancing + Fast Fallback)
 # ==============================================================================
 class AIProviderManager:
     @staticmethod
     def available_providers():
         provs = []
-        if _env("GEMINI_API_KEY"):
-            provs.append({
-                "provider": "gemini",
-                "model": _env("GEMINI_MODEL", "gemini-3.5-flash-lite").removeprefix("models/"),
-                "status": "connected",
-            })
         if _env("GROQ_API_KEY"):
-            provs.append({
-                "provider": "groq",
-                "model": _env("GROQ_MODEL", "llama-3.3-70b-versatile"),
-                "status": "connected",
-            })
+            provs.append({"provider": "groq", "model": _env("GROQ_MODEL", "llama-3.3-70b-versatile"), "status": "connected"})
+        if _env("GEMINI_API_KEY"):
+            provs.append({"provider": "gemini", "model": _env("GEMINI_MODEL", "gemini-3.5-flash-lite").removeprefix("models/"), "status": "connected"})
         if _env("OPENROUTER_API_KEY"):
-            provs.append({
-                "provider": "openrouter",
-                "model": _env("OPENROUTER_MODEL", "openrouter/free"),
-                "status": "connected",
-            })
+            provs.append({"provider": "openrouter", "model": _env("OPENROUTER_MODEL", "openrouter/free"), "status": "connected"})
         if _env("OPENAI_API_KEY"):
-            provs.append({
-                "provider": "openai",
-                "model": _env("OPENAI_MODEL", "gpt-4o-mini"),
-                "status": "connected",
-            })
+            provs.append({"provider": "openai", "model": _env("OPENAI_MODEL", "gpt-4o-mini"), "status": "connected"})
         if _env("ANTHROPIC_API_KEY"):
-            provs.append({
-                "provider": "anthropic",
-                "model": _env("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"),
-                "status": "connected",
-            })
+            provs.append({"provider": "anthropic", "model": _env("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"), "status": "connected"})
         return provs
 
     @staticmethod
     def route(task_type="fast", preferred_provider=None, preferred_model=None):
-        avail = {p["provider"]: p["model"] for p in AIProviderManager.available_providers()}
-        if not avail:
+        global _rr_counter
+        avail_list = AIProviderManager.available_providers()
+        if not avail_list:
             return None, None
+        avail = {p["provider"]: p["model"] for p in avail_list}
         if preferred_provider and preferred_provider in avail:
             return preferred_provider, preferred_model or avail[preferred_provider]
 
-        order = {
-            "ceo": ["anthropic", "openai", "groq", "gemini", "openrouter"],
-            "finance": ["openai", "anthropic", "groq", "gemini", "openrouter"],
-            "creative": ["anthropic", "gemini", "groq", "openrouter", "openai"],
-            "research": ["gemini", "groq", "openrouter", "openai", "anthropic"],
-            "fast": ["groq", "gemini", "openrouter", "openai", "anthropic"],
-        }.get(task_type, ["groq", "gemini", "openrouter", "openai", "anthropic"])
-
-        for prov in order:
-            if prov in avail:
-                return prov, avail[prov]
-        first = next(iter(avail.items()))
-        return first[0], first[1]
+        # Tüm çalışan API key'lerden eşit ve hızlı yararlanmak için Round-Robin + hız önceliği
+        with _rr_lock:
+            pick = avail_list[_rr_counter % len(avail_list)]
+            _rr_counter += 1
+        return pick["provider"], pick["model"]
 
     @staticmethod
-    def _single_call(provider, model, system_prompt, user_prompt, temperature=0.35, max_retries=3):
-        """Tek bir sağlayıcıyı geçici 429/500/502/503/504 hatalarına karşı otomatik retry ile çağırır."""
-        last_err = None
-        for attempt in range(max_retries):
-            try:
-                if provider == "anthropic":
-                    r = requests.post(
-                        "https://api.anthropic.com/v1/messages",
-                        headers={
-                            "x-api-key": _env("ANTHROPIC_API_KEY"),
-                            "anthropic-version": "2023-06-01",
-                            "content-type": "application/json",
-                        },
-                        data=json.dumps({
-                            "model": model,
-                            "max_tokens": 1800,
-                            "temperature": temperature,
-                            "system": system_prompt,
-                            "messages": [{"role": "user", "content": user_prompt}],
-                        }, ensure_ascii=False).encode("utf-8"),
-                        timeout=55,
-                    )
-                    if r.status_code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    r.raise_for_status()
-                    d = json.loads(r.content.decode("utf-8", errors="replace"))
-                    text = "".join(b.get("text", "") for b in (d.get("content") or []) if b.get("type") == "text")
-                    usage = d.get("usage") or {}
-                    return text, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
-                else:
-                    if provider == "gemini":
-                        base = "https://generativelanguage.googleapis.com/v1beta/openai"
-                        key = _env("GEMINI_API_KEY")
-                    elif provider == "groq":
-                        base = "https://api.groq.com/openai/v1"
-                        key = _env("GROQ_API_KEY")
-                    elif provider == "openrouter":
-                        base = "https://openrouter.ai/api/v1"
-                        key = _env("OPENROUTER_API_KEY")
-                    else:
-                        base = "https://api.openai.com/v1"
-                        key = _env("OPENAI_API_KEY")
+    def _single_call(provider, model, system_prompt, user_prompt, temperature=0.35):
+        """Bekleme yapmadan hızlı tek çağrı; hata olursa anında sıradaki API key'e geçilir."""
+        if provider == "anthropic":
+            r = requests.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": _env("ANTHROPIC_API_KEY"),
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                data=json.dumps({
+                    "model": model,
+                    "max_tokens": 1800,
+                    "temperature": temperature,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": user_prompt}],
+                }, ensure_ascii=False).encode("utf-8"),
+                timeout=30,
+            )
+            r.raise_for_status()
+            d = json.loads(r.content.decode("utf-8", errors="replace"))
+            text = "".join(b.get("text", "") for b in (d.get("content") or []) if b.get("type") == "text")
+            usage = d.get("usage") or {}
+            return text, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
 
-                    headers = {
-                        "Authorization": f"Bearer {key}",
-                        "Content-Type": "application/json; charset=utf-8",
-                    }
-                    if provider == "openrouter":
-                        headers["HTTP-Referer"] = _env("RENDER_EXTERNAL_URL", "https://localhost")
-                        headers["X-Title"] = "AI Business Partner 2.0"
+        if provider == "gemini":
+            base = "https://generativelanguage.googleapis.com/v1beta/openai"
+            key = _env("GEMINI_API_KEY")
+        elif provider == "groq":
+            base = "https://api.groq.com/openai/v1"
+            key = _env("GROQ_API_KEY")
+        elif provider == "openrouter":
+            base = "https://openrouter.ai/api/v1"
+            key = _env("OPENROUTER_API_KEY")
+        else:
+            base = "https://api.openai.com/v1"
+            key = _env("OPENAI_API_KEY")
 
-                    r = requests.post(
-                        base.rstrip("/") + "/chat/completions",
-                        headers=headers,
-                        data=json.dumps({
-                            "model": model,
-                            "temperature": temperature,
-                            "messages": [
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt},
-                            ],
-                        }, ensure_ascii=False).encode("utf-8"),
-                        timeout=55,
-                    )
-                    if r.status_code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
-                        time.sleep(1.5 * (attempt + 1))
-                        continue
-                    r.raise_for_status()
-                    d = json.loads(r.content.decode("utf-8", errors="replace"))
-                    text = (d["choices"][0]["message"].get("content") or "").strip()
-                    usage = d.get("usage") or {}
-                    return text, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
-            except requests.RequestException as e:
-                last_err = e
-                if attempt < max_retries - 1:
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-        raise last_err
+        headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json; charset=utf-8",
+        }
+        if provider == "openrouter":
+            headers["HTTP-Referer"] = _env("RENDER_EXTERNAL_URL", "https://localhost")
+            headers["X-Title"] = "AI Business Partner 2.0"
+
+        r = requests.post(
+            base.rstrip("/") + "/chat/completions",
+            headers=headers,
+            data=json.dumps({
+                "model": model,
+                "temperature": temperature,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }, ensure_ascii=False).encode("utf-8"),
+            timeout=25,
+        )
+        r.raise_for_status()
+        d = json.loads(r.content.decode("utf-8", errors="replace"))
+        text = (d["choices"][0]["message"].get("content") or "").strip()
+        usage = d.get("usage") or {}
+        return text, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
 
     @staticmethod
     def call(provider, model, system_prompt, user_prompt, agent_id="ceo", task_id=None, temperature=0.35):
-        """Ana sağlayıcıyı retry ile çağırır; başarısız olursa diğer bağlı sağlayıcılara (fallback) otomatik geçer."""
+        """Ana sağlayıcıyı çağırır; hata olursa beklemeden diğer tüm bağlı API key'lere sırayla geçer."""
         candidates = [(provider, model)]
         for p in AIProviderManager.available_providers():
             if p["provider"] != provider:
@@ -505,7 +520,7 @@ class AIProviderManager:
             t0 = time.time()
             try:
                 text, in_tok, out_tok = AIProviderManager._single_call(
-                    cand_prov, cand_model, system_prompt, user_prompt, temperature=temperature, max_retries=3
+                    cand_prov, cand_model, system_prompt, user_prompt, temperature=temperature
                 )
                 latency = int((time.time() - t0) * 1000)
                 est_cost = round(((in_tok + out_tok) / 1_000_000) * 0.5, 6)
@@ -535,7 +550,7 @@ class AIProviderManager:
 
 
 # ==============================================================================
-# AI ORCHESTRATOR (AI CEO + Arka Plan Görev Çalıştırıcı + Board Meeting)
+# AI ORCHESTRATOR (AI CEO + Arka Plan Görev Çalıştırıcı + PARALEL Board Meeting)
 # ==============================================================================
 def _set_agent_state(agent_id, status, task_id=None):
     _exec(
@@ -573,10 +588,17 @@ def execute_task_bg(task_id):
     _log_agent_msg(task_id, "ceo", ag_id, "assignment", f"Görev atandı: {title}")
 
     live_ctx = get_live_business_context()
+    # Araştırma ajanları için otomatik Tavily/Serper web araması ekle
+    web_ctx = ""
+    if task_type == "research":
+        w_res = quick_web_search(f"{title} {desc[:80]}", max_results=4)
+        if w_res:
+            web_ctx = f"\n\n[GÜNCEL WEB ARAMA SONUÇLARI (Tavily/Serper)]\n{w_res}\n"
+
     res = AIProviderManager.call(
         prov,
         model,
-        sys_prompt + live_ctx,
+        sys_prompt + live_ctx + web_ctx,
         f"Görev Başlığı: {title}\nDetay: {desc}",
         agent_id=ag_id,
         task_id=task_id,
@@ -609,6 +631,29 @@ def create_and_run_task(title, description, agent_id="ceo", priority="Medium"):
     return {"id": tid, "title": title, "agent_id": agent_id, "status": "Pending"}
 
 
+def _run_single_board_agent(aid, sid, topic, live_ctx):
+    ag = _q("SELECT id, name, role, system_prompt, preferred_task_type, assigned_provider, assigned_model FROM ai_agents WHERE id=?", (aid,), one=True)
+    if not ag:
+        return None
+    prov, model = AIProviderManager.route(ag[4], ag[5], ag[6])
+    if not prov:
+        return None
+    _set_agent_state(aid, "Analyzing", sid)
+    prompt = f"AI Board Meeting Konusu: {topic}\nKendi rolün ({ag[2]}) açısından kısa, somut, gerçekçi ve eleştirel bir değerlendirme sun."
+    res = AIProviderManager.call(prov, model, ag[3] + live_ctx, prompt, agent_id=aid, task_id=sid)
+    _set_agent_state(aid, "Idle", None)
+    text = res.get("text") if res.get("ok") else f"Hata: {res.get('error')}"
+    _exec(
+        """INSERT INTO ai_board_contributions(session_id, agent_id, agent_name, role, contribution, provider, model, ts)
+           VALUES(?,?,?,?,?,?,?,?)""",
+        (sid, ag[0], ag[1], ag[2], text, res.get("provider", prov), res.get("model", model), time.time()),
+    )
+    return {
+        "agent_id": ag[0], "name": ag[1], "role": ag[2],
+        "provider": res.get("provider", prov), "model": res.get("model", model), "text": text,
+    }
+
+
 def run_board_meeting(topic, participant_ids=None):
     if is_os_paused():
         return {"error": "AI Board Meeting başlatılamadı: Sistem duraklatılmış."}
@@ -619,24 +664,13 @@ def run_board_meeting(topic, participant_ids=None):
 
     live_ctx = get_live_business_context()
     contributions = []
-    for aid in pids:
-        ag = _q("SELECT id, name, role, system_prompt, preferred_task_type, assigned_provider, assigned_model FROM ai_agents WHERE id=?", (aid,), one=True)
-        if not ag:
-            continue
-        prov, model = AIProviderManager.route(ag[4], ag[5], ag[6])
-        if not prov:
-            continue
-        _set_agent_state(aid, "Analyzing", sid)
-        prompt = f"AI Board Meeting Konusu: {topic}\nKendi rolün ({ag[2]}) açısından kısa, somut, gerçekçi ve eleştirel bir değerlendirme sun."
-        res = AIProviderManager.call(prov, model, ag[3] + live_ctx, prompt, agent_id=aid, task_id=sid)
-        _set_agent_state(aid, "Idle", None)
-        text = res.get("text") if res.get("ok") else f"Hata: {res.get('error')}"
-        _exec(
-            """INSERT INTO ai_board_contributions(session_id, agent_id, agent_name, role, contribution, provider, model, ts)
-               VALUES(?,?,?,?,?,?,?,?)""",
-            (sid, ag[0], ag[1], ag[2], text, res.get("provider", prov), res.get("model", model), time.time()),
-        )
-        contributions.append({"agent_id": ag[0], "name": ag[1], "role": ag[2], "provider": res.get("provider", prov), "model": res.get("model", model), "text": text})
+    # Tüm kurul üyeleri aynı anda paralel çalışır ve farklı API key'leri kullanır
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(pids)))) as executor:
+        futures = [executor.submit(_run_single_board_agent, aid, sid, topic, live_ctx) for aid in pids]
+        for fut in as_completed(futures):
+            item = fut.result()
+            if item:
+                contributions.append(item)
 
     ceo_prov, ceo_model = AIProviderManager.route("ceo")
     ceo_summary = "Sağlayıcı bağlı değil."
@@ -648,7 +682,11 @@ def run_board_meeting(topic, participant_ids=None):
             "AI CEO olarak:\n1. Ortak noktaları ve anlaşmazlıkları belirt (sahte uzlaşı üretme).\n"
             "2. Fırsatları ve kritik riskleri özetle.\n3. Kurucu için net karar önerisi sun."
         )
-        res = AIProviderManager.call(ceo_prov, ceo_model, "You are the AI CEO. Consolidate board perspectives accurately in natural Turkish." + live_ctx, ceo_prompt, agent_id="ceo", task_id=sid)
+        res = AIProviderManager.call(
+            ceo_prov, ceo_model,
+            "You are the AI CEO. Consolidate board perspectives accurately in natural Turkish." + live_ctx,
+            ceo_prompt, agent_id="ceo", task_id=sid,
+        )
         ceo_summary = res.get("text") if res.get("ok") else f"Hata: {res.get('error')}"
 
     _exec("UPDATE ai_board_sessions SET ceo_summary=?, status='Completed' WHERE id=?", (ceo_summary, sid))
