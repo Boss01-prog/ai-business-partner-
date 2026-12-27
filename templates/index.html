@@ -347,6 +347,64 @@
             <div class="meta">Yükleniyor...</div>
           </div>
         </div>
+
+        <!-- AI CEO ORCHESTRATOR, APPROVALS & DAILY REPORT (PAKET 3) -->
+        <div class="card" style="margin-top:14px;border-color:rgba(16,185,129,0.4);">
+          <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+            <div>
+              <h4 style="margin:0;">AI CEO Operasyon Planlayıcı &amp; Onay Kutusu</h4>
+              <div class="meta">Hedefi plana çevir, Engine 2.0 kuyruğuna dağıt, onay bekleyen işlemleri yönet ve günlük raporu izle</div>
+            </div>
+            <div class="row">
+              <button class="btn-ghost" style="padding:4px 9px;font-size:11.5px;" onclick="loadCeoPanel()">Tümünü Yenile</button>
+            </div>
+          </div>
+
+          <!-- Yeni Operasyon Planı Oluştur -->
+          <div class="row" style="margin-bottom:12px;">
+            <input id="ceo-goal-input" placeholder="Örn: Holmesburg'daki yeni açılan restoranları araştır ve ilk 5'i için DM taslağı hazırla..." style="flex:1;min-width:240px;">
+            <select id="ceo-goal-prio">
+              <option value="1">Acil (1)</option>
+              <option value="3">Yüksek (3)</option>
+              <option value="5" selected>Normal (5)</option>
+            </select>
+            <button class="btn" id="ceo-plan-btn" onclick="createCeoPlan()">Plan Oluştur &amp; Dağıt</button>
+          </div>
+
+          <div class="grid-cards" style="grid-template-columns:1fr 1fr;margin-top:0;">
+            <!-- Aktif Planlar -->
+            <div class="card" style="background:var(--bg);padding:10px;">
+              <h4 style="margin:0 0 8px;font-size:13px;">Aktif Operasyon Planları</h4>
+              <div id="ceo-plans-list" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
+                <div class="meta">Yükleniyor...</div>
+              </div>
+            </div>
+
+            <!-- Kurucu Onay Kutusu -->
+            <div class="card" style="background:var(--bg);padding:10px;">
+              <h4 style="margin:0 0 8px;font-size:13px;">Kurucu Onay Kutusu (Governance)</h4>
+              <div id="ceo-approvals-list" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">
+                <div class="meta">Yükleniyor...</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Günlük Birleşik Rapor & Hedefler -->
+          <div class="card" style="background:var(--bg);padding:10px;margin-top:12px;">
+            <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+              <h4 style="margin:0;font-size:13px;">Günlük Birleşik Rapor &amp; Hedefler</h4>
+              <span class="meta" id="ceo-report-date">—</span>
+            </div>
+            <div id="ceo-daily-summary" class="row" style="gap:6px;margin-bottom:8px;"></div>
+            <div class="row">
+              <input id="ceo-tgt-name" placeholder="Metrik (örn: Yeni Lead)" style="flex:1;min-width:140px;">
+              <input id="ceo-tgt-val" type="number" placeholder="Hedef" style="width:90px;">
+              <input id="ceo-tgt-act" type="number" placeholder="Gerçekleşen" style="width:105px;">
+              <button class="btn-ghost" onclick="saveCeoTarget()">Hedef Kaydet</button>
+            </div>
+            <div id="ceo-targets-list" class="row" style="gap:6px;margin-top:8px;"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1208,6 +1266,7 @@ async function loadCommandCenter() {
   `).join("") || `<div class="meta">Henüz ajan mesajı yok.</div>`;
 
   loadEngine2Panel();
+  loadCeoPanel();
 }
 
 async function toggleOsPause() {
@@ -1341,6 +1400,134 @@ async function engine2Tick() {
 async function engine2Cancel(taskId) {
   await fetch(`/api/engine2/tasks/${encodeURIComponent(taskId)}/cancel`, { method: "POST" });
   loadEngine2Panel();
+}
+
+/* ==========================================================================
+   AI CEO ORCHESTRATOR, APPROVALS & DAILY REPORT PANEL (PAKET 3)
+   ========================================================================== */
+async function loadCeoPanel() {
+  try {
+    const [plansData, apprData, report] = await Promise.all([
+      fetch("/api/ceo/plans?limit=15").then(r => r.json()),
+      fetch("/api/ceo/approvals?limit=20").then(r => r.json()),
+      fetch("/api/ceo/daily-report").then(r => r.json())
+    ]);
+
+    // 1. Planlar
+    const plansEl = document.getElementById("ceo-plans-list");
+    const plans = plansData.plans || [];
+    if (plansEl) {
+      plansEl.innerHTML = plans.length
+        ? plans.map(p => `
+            <div class="card" style="padding:8px;">
+              <div class="row" style="justify-content:space-between;">
+                <strong style="font-size:12px;">${esc(p.title)}</strong>
+                <span class="pill ok" style="padding:1px 6px;font-size:10px;">${esc(p.status)}</span>
+              </div>
+              <div class="meta" style="margin-top:3px;">Ekip: ${esc((p.assigned_agents || []).join(", "))}</div>
+              <div class="meta">${(p.steps || []).length} adım</div>
+            </div>`).join("")
+        : `<div class="meta">Henüz oluşturulmuş operasyon planı yok.</div>`;
+    }
+
+    // 2. Kurucu Onay Kutusu
+    const apprEl = document.getElementById("ceo-approvals-list");
+    const approvals = apprData.approvals || [];
+    if (apprEl) {
+      apprEl.innerHTML = approvals.length
+        ? approvals.map(a => {
+            const isPending = String(a.status).toUpperCase() === "PENDING";
+            const badge = isPending ? "warn" : (a.status === "APPROVED" ? "ok" : "bad");
+            return `
+              <div class="card" style="padding:8px;">
+                <div class="row" style="justify-content:space-between;">
+                  <strong style="font-size:12px;">${esc(a.summary)}</strong>
+                  <span class="pill ${badge}" style="padding:1px 6px;font-size:10px;">${esc(a.status)}</span>
+                </div>
+                <div class="meta" style="margin-top:3px;">Tip: ${esc(a.action_type)} • Ajan: ${esc(a.agent_id)}</div>
+                ${isPending ? `
+                  <div class="row" style="gap:6px;margin-top:6px;">
+                    <button class="btn" style="padding:3px 9px;font-size:11px;background:var(--ok);" onclick="decideCeoApproval('${esc(a.id)}','APPROVED')">Onayla</button>
+                    <button class="btn-ghost" style="padding:3px 9px;font-size:11px;color:var(--bad);border-color:var(--bad);" onclick="decideCeoApproval('${esc(a.id)}','REJECTED')">Reddet</button>
+                  </div>` : ""}
+              </div>`;
+          }).join("")
+        : `<div class="meta">Bekleyen onay talebi yok.</div>`;
+    }
+
+    // 3. Günlük Birleşik Rapor & Hedefler
+    const dateEl = document.getElementById("ceo-report-date");
+    if (dateEl) dateEl.textContent = report.date || "";
+    const sumEl = document.getElementById("ceo-daily-summary");
+    if (sumEl) {
+      const eq = report.engine2_queue || {};
+      sumEl.innerHTML = `
+        <span class="pill warn">Bekleyen Onay: ${report.pending_approvals_count ?? 0}</span>
+        <span class="pill">Kuyruk Bekleyen: ${eq.queued ?? eq.pending ?? 0}</span>
+        <span class="pill ok">Kuyruk Tamamlanan: ${eq.completed ?? 0}</span>
+      `;
+    }
+    const tgtEl = document.getElementById("ceo-targets-list");
+    const tgts = report.daily_targets || [];
+    if (tgtEl) {
+      tgtEl.innerHTML = tgts.length
+        ? tgts.map(t => `
+            <span class="pill ${t.status === 'COMPLETED' ? 'ok' : 'warn'}">
+              ${esc(t.metric)}: ${t.actual} / ${t.target}
+            </span>`).join("")
+        : `<span class="meta">Bugün için kayıtlı hedef yok.</span>`;
+    }
+  } catch (e) {
+    const pEl = document.getElementById("ceo-plans-list");
+    if (pEl) pEl.innerHTML = `<div class="meta" style="color:var(--bad);">CEO paneli yüklenemedi: ${esc(e.message)}</div>`;
+  }
+}
+
+async function createCeoPlan() {
+  const inp = document.getElementById("ceo-goal-input");
+  const btn = document.getElementById("ceo-plan-btn");
+  const goal = inp.value.trim();
+  const priority = Number(document.getElementById("ceo-goal-prio").value || 5);
+  if (!goal) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/ceo/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ goal, auto_enqueue: true, priority })
+    }).then(r => r.json());
+    if (res.error) { alert(res.error); return; }
+    inp.value = "";
+    loadCeoPanel();
+    loadEngine2Panel();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function decideCeoApproval(approvalId, decision) {
+  await fetch(`/api/ceo/approvals/${encodeURIComponent(approvalId)}/decide`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision })
+  });
+  loadCeoPanel();
+}
+
+async function saveCeoTarget() {
+  const metric_name = document.getElementById("ceo-tgt-name").value.trim();
+  const target_value = Number(document.getElementById("ceo-tgt-val").value || 0);
+  const actual_value = Number(document.getElementById("ceo-tgt-act").value || 0);
+  if (!metric_name) return;
+  await fetch("/api/ceo/targets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ metric_name, target_value, actual_value })
+  });
+  document.getElementById("ceo-tgt-name").value = "";
+  document.getElementById("ceo-tgt-val").value = "";
+  document.getElementById("ceo-tgt-act").value = "";
+  loadCeoPanel();
 }
 
 /* ADVANCED AI WORKFORCE & PROFILE DRAWER */
@@ -1779,6 +1966,3 @@ window.addEventListener("DOMContentLoaded", () => {
 </script>
 </body>
 </html>
-```[cite: 4]
-
-Hazır olduğunda sıradaki adıma (**Paket 1: `ai_ceo_orchestrator.py` + `ceo_tools.py`**) geçelim mi?
