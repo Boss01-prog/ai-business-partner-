@@ -351,18 +351,42 @@ def _maybe_create_approval(task_id, agent_id, title, result_text):
 
 
 # ==============================================================================
-# MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER (Retry + Fallback Korumalı)
+# MULTI-MODEL AI PROVIDER MANAGER & MODEL ROUTER (Gemini + Groq + OpenRouter + OpenAI + Anthropic)
 # ==============================================================================
 class AIProviderManager:
     @staticmethod
     def available_providers():
         provs = []
         if _env("GEMINI_API_KEY"):
-            provs.append({"provider": "gemini", "model": _env("GEMINI_MODEL", "gemini-3.5-flash-lite").removeprefix("models/"), "status": "connected"})
+            provs.append({
+                "provider": "gemini",
+                "model": _env("GEMINI_MODEL", "gemini-3.5-flash-lite").removeprefix("models/"),
+                "status": "connected",
+            })
+        if _env("GROQ_API_KEY"):
+            provs.append({
+                "provider": "groq",
+                "model": _env("GROQ_MODEL", "llama-3.3-70b-versatile"),
+                "status": "connected",
+            })
+        if _env("OPENROUTER_API_KEY"):
+            provs.append({
+                "provider": "openrouter",
+                "model": _env("OPENROUTER_MODEL", "openrouter/free"),
+                "status": "connected",
+            })
         if _env("OPENAI_API_KEY"):
-            provs.append({"provider": "openai", "model": _env("OPENAI_MODEL", "gpt-4o-mini"), "status": "connected"})
+            provs.append({
+                "provider": "openai",
+                "model": _env("OPENAI_MODEL", "gpt-4o-mini"),
+                "status": "connected",
+            })
         if _env("ANTHROPIC_API_KEY"):
-            provs.append({"provider": "anthropic", "model": _env("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"), "status": "connected"})
+            provs.append({
+                "provider": "anthropic",
+                "model": _env("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest"),
+                "status": "connected",
+            })
         return provs
 
     @staticmethod
@@ -374,12 +398,12 @@ class AIProviderManager:
             return preferred_provider, preferred_model or avail[preferred_provider]
 
         order = {
-            "ceo": ["anthropic", "openai", "gemini"],
-            "finance": ["openai", "anthropic", "gemini"],
-            "creative": ["anthropic", "gemini", "openai"],
-            "research": ["gemini", "openai", "anthropic"],
-            "fast": ["gemini", "openai", "anthropic"],
-        }.get(task_type, ["gemini", "openai", "anthropic"])
+            "ceo": ["anthropic", "openai", "groq", "gemini", "openrouter"],
+            "finance": ["openai", "anthropic", "groq", "gemini", "openrouter"],
+            "creative": ["anthropic", "gemini", "groq", "openrouter", "openai"],
+            "research": ["gemini", "groq", "openrouter", "openai", "anthropic"],
+            "fast": ["groq", "gemini", "openrouter", "openai", "anthropic"],
+        }.get(task_type, ["groq", "gemini", "openrouter", "openai", "anthropic"])
 
         for prov in order:
             if prov in avail:
@@ -419,11 +443,30 @@ class AIProviderManager:
                     usage = d.get("usage") or {}
                     return text, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
                 else:
-                    base = "https://generativelanguage.googleapis.com/v1beta/openai" if provider == "gemini" else "https://api.openai.com/v1"
-                    key = _env("GEMINI_API_KEY") if provider == "gemini" else _env("OPENAI_API_KEY")
+                    if provider == "gemini":
+                        base = "https://generativelanguage.googleapis.com/v1beta/openai"
+                        key = _env("GEMINI_API_KEY")
+                    elif provider == "groq":
+                        base = "https://api.groq.com/openai/v1"
+                        key = _env("GROQ_API_KEY")
+                    elif provider == "openrouter":
+                        base = "https://openrouter.ai/api/v1"
+                        key = _env("OPENROUTER_API_KEY")
+                    else:
+                        base = "https://api.openai.com/v1"
+                        key = _env("OPENAI_API_KEY")
+
+                    headers = {
+                        "Authorization": f"Bearer {key}",
+                        "Content-Type": "application/json; charset=utf-8",
+                    }
+                    if provider == "openrouter":
+                        headers["HTTP-Referer"] = _env("RENDER_EXTERNAL_URL", "https://localhost")
+                        headers["X-Title"] = "AI Business Partner 2.0"
+
                     r = requests.post(
                         base.rstrip("/") + "/chat/completions",
-                        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"},
+                        headers=headers,
                         data=json.dumps({
                             "model": model,
                             "temperature": temperature,
