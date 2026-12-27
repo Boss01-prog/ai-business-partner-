@@ -23,6 +23,8 @@ from flask import Flask, Response, jsonify, render_template, request, send_file,
 load_dotenv()
 
 import ai_os_core
+import ceo_tools
+import ai_ceo_orchestrator
 
 app = Flask(__name__)
 app.config["JSON_AS_ASCII"] = False
@@ -2048,6 +2050,103 @@ def api_health_metrics():
         "providers": provider_manager.health_snapshot(),
         "engine2_queue": ai_engine_v2.queue_stats(),
     })
+
+
+# ==============================================================================
+# AI BUSINESS PARTNER 2.0 — AI CEO ORCHESTRATOR & GOVERNANCE API (PAKET 2)
+# ==============================================================================
+@app.route("/api/ceo/plan", methods=["POST"])
+def api_ceo_create_plan():
+    err = check_auth()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    goal = (data.get("goal") or data.get("message") or "").strip()
+    if not goal:
+        return jsonify({"error": "goal (hedef) alanı boş olamaz."}), 400
+    auto_enqueue = bool(data.get("auto_enqueue", True))
+    priority = int(data.get("priority", 5))
+    res = ai_ceo_orchestrator.create_operational_plan(
+        user_goal=goal,
+        auto_enqueue=auto_enqueue,
+        priority=priority,
+    )
+    code = 400 if res.get("error") else 200
+    return jsonify(res), code
+
+
+@app.route("/api/ceo/plans", methods=["GET"])
+def api_ceo_list_plans():
+    err = check_auth()
+    if err:
+        return err
+    limit = int(request.args.get("limit", 20))
+    return jsonify({"plans": ceo_tools.list_plans(limit=limit)})
+
+
+@app.route("/api/ceo/approvals", methods=["GET"])
+def api_ceo_list_approvals():
+    err = check_auth()
+    if err:
+        return err
+    status = request.args.get("status")
+    limit = int(request.args.get("limit", 30))
+    return jsonify({"approvals": ceo_tools.list_approvals(status=status, limit=limit)})
+
+
+@app.route("/api/ceo/approvals/<approval_id>/decide", methods=["POST"])
+def api_ceo_decide_approval(approval_id):
+    err = check_auth()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    decision = data.get("decision") or ""
+    note = data.get("note") or ""
+    res = ceo_tools.decide_approval(approval_id, decision, note=note, decided_by="founder")
+    code = 400 if res.get("error") else 200
+    return jsonify(res), code
+
+
+@app.route("/api/ceo/targets", methods=["POST"])
+def api_ceo_upsert_target():
+    err = check_auth()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    metric_name = (data.get("metric_name") or "").strip()
+    if not metric_name:
+        return jsonify({"error": "metric_name zorunludur."}), 400
+    res = ceo_tools.upsert_daily_target(
+        metric_name=metric_name,
+        target_value=data.get("target_value", 0),
+        actual_value=data.get("actual_value", 0),
+        notes=data.get("notes", ""),
+        target_date=data.get("target_date"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/ceo/daily-report", methods=["GET"])
+def api_ceo_daily_report():
+    err = check_auth()
+    if err:
+        return err
+    target_date = request.args.get("date")
+    return jsonify(ceo_tools.get_daily_report(target_date=target_date))
+
+
+@app.route("/api/ceo/chat", methods=["POST"])
+def api_ceo_chat():
+    err = check_auth()
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    msg = (data.get("message") or "").strip()
+    if not msg:
+        return jsonify({"error": "message boş olamaz."}), 400
+    extra = data.get("context") or ""
+    reply = ai_ceo_orchestrator.summarize_with_ceo(msg, extra_context=extra)
+    return jsonify({"reply": reply})
 
 
 if __name__ == "__main__":
