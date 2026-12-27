@@ -22,6 +22,8 @@ from flask import Flask, Response, jsonify, render_template, request, send_file,
 
 load_dotenv()
 
+import ai_os_core
+
 app = Flask(__name__)
 app.config["JSON_AS_ASCII"] = False
 
@@ -155,7 +157,7 @@ def normalize_domain(url):
 
 
 # ==============================================================================
-# VERİTABANI (SQLite UTF-8 + Ekleyici Migration)
+# VERİTABANI (PostgreSQL / Supabase + SQLite Fallback + Ekleyici Migration)
 # ==============================================================================
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS conv(
@@ -227,9 +229,8 @@ _db_lock = threading.Lock()
 _db_inited = set()
 
 
-def _apply_additive_migrations(con):
+def _apply_additive_migrations(con, use_pg=False):
     """Mevcut verileri koruyarak sadece eksik coğrafi ve intelligence sütunlarını ekler."""
-    cols = {row[1] for row in con.execute("PRAGMA table_info(leads)").fetchall()}
     add_cols = (
         ("lat", "REAL"),
         ("lng", "REAL"),
@@ -242,24 +243,35 @@ def _apply_additive_migrations(con):
         ("facebook_status", "TEXT DEFAULT 'Search incomplete'"),
         ("tiktok_status", "TEXT DEFAULT 'Search incomplete'"),
     )
-    for col_name, col_type in add_cols:
-        if col_name not in cols:
-            con.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}")
+    if use_pg:
+        for col_name, col_type in add_cols:
+            con.execute(f"ALTER TABLE leads ADD COLUMN IF NOT EXISTS {col_name} {col_type}")
+    else:
+        cols = {row[1] for row in con.execute("PRAGMA table_info(leads)").fetchall()}
+        for col_name, col_type in add_cols:
+            if col_name not in cols:
+                con.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_type}")
 
 
 @contextlib.contextmanager
 def get_db():
-    path = os.path.join(data_dir(), "partner_v2.sqlite")
+    use_pg = ai_os_core.is_postgres()
+    key = ai_os_core._pg_url() if use_pg else os.path.join(data_dir(), "partner_v2.sqlite")
     with _db_lock:
-        first = path not in _db_inited
-        _db_inited.add(path)
-    con = sqlite3.connect(path, timeout=20)
-    con.execute('PRAGMA encoding = "UTF-8"')
+        first = key not in _db_inited
+        _db_inited.add(key)
+    if use_pg:
+        raw = ai_os_core.psycopg2.connect(key)
+        con = ai_os_core._PGConnWrap(raw)
+    else:
+        con = sqlite3.connect(key, timeout=20)
+        con.execute('PRAGMA encoding = "UTF-8"')
     try:
         if first:
-            con.execute("PRAGMA journal_mode=WAL")
+            if not use_pg:
+                con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
-            _apply_additive_migrations(con)
+            _apply_additive_migrations(con, use_pg=use_pg)
             defaults = {
                 "location": "Holmesburg, Philadelphia, PA 19136",
                 "radius_miles": "10",
@@ -284,6 +296,13 @@ def db_query(sql, args=(), one=False):
 
 
 def db_exec(sql, args=()):
+    use_pg = ai_os_core.is_postgres()
+    s = sql.strip()
+    if use_pg and re.match(r"^INSERT\s+INTO\s+(leads|mem|intelligence_reports)\b", s, flags=re.I) and "RETURNING" not in s.upper():
+        with get_db() as con:
+            cur = con.execute(s.rstrip(";") + " RETURNING id", args)
+            row = cur.fetchone()
+            return row[0] if row else None
     with get_db() as con:
         return con.execute(sql, args).lastrowid
 
@@ -1432,9 +1451,6 @@ def api_settings():
 # ==============================================================================
 # MULTI-AGENT AI OS ROUTES (Ekleyici — Mevcut hiçbir rotayı değiştirmez)
 # ==============================================================================
-import ai_os_core
-
-
 @app.route("/api/os/status")
 def api_os_status():
     err = check_auth()
