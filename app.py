@@ -379,15 +379,42 @@ def tool_harita_ara(args):
 
 
 def tool_web_ara(args):
+    query = str(args.get("sorgu") or "").strip()[:200]
+    num = min(8, int(args.get("adet") or 6))
+
+    # 1. Önce Tavily varsa onu kullan
+    tavily_key = env("TAVILY_API_KEY")
+    if tavily_key:
+        try:
+            r = requests.post(
+                "https://api.tavily.com/search",
+                headers={"Content-Type": "application/json"},
+                json={"api_key": tavily_key, "query": query, "max_results": num, "search_depth": "basic"},
+                timeout=12,
+            )
+            r.raise_for_status()
+            payload = r.json()
+            results = payload.get("results") or []
+            return {
+                "sorgu": query,
+                "saglayici": "tavily",
+                "sonuclar": [
+                    {"baslik": o.get("title", ""), "url": o.get("url", ""), "ozet": (o.get("content") or "")[:240]}
+                    for o in results[:num]
+                ],
+            }
+        except Exception:
+            pass  # Hata olursa Serper'e düş
+
+    # 2. Serper fallback
     serper_key = env("SERPER_API_KEY")
     if not serper_key:
-        return {"hata": "SERPER_API_KEY tanımlı değil."}
-    query = str(args.get("sorgu") or "").strip()[:200]
+        return {"hata": "TAVILY_API_KEY veya SERPER_API_KEY tanımlı değil."}
     try:
         r = requests.post(
             "https://google.serper.dev/search",
             headers={"X-API-KEY": serper_key, "Content-Type": "application/json; charset=utf-8"},
-            data=json.dumps({"q": query, "num": min(8, int(args.get("adet") or 6))}, ensure_ascii=False).encode("utf-8"),
+            data=json.dumps({"q": query, "num": num}, ensure_ascii=False).encode("utf-8"),
             timeout=10,
         )
         r.raise_for_status()
@@ -395,9 +422,10 @@ def tool_web_ara(args):
         organic = payload.get("organic") or []
         return {
             "sorgu": query,
+            "saglayici": "serper",
             "sonuclar": [
                 {"baslik": o.get("title", ""), "url": o.get("link", ""), "ozet": (o.get("snippet") or "")[:240]}
-                for o in organic[:8]
+                for o in organic[:num]
             ],
         }
     except Exception as e:
@@ -423,7 +451,7 @@ def tool_sayfa_oku(args):
 
 
 def search_business_social_profiles(business_name, location="", website=""):
-    """Meşru arama sağlayıcısıyla (Serper) herkese açık sosyal medya hesaplarını araştırır."""
+    """Meşru arama sağlayıcısıyla (Tavily / Serper) herkese açık sosyal medya hesaplarını araştırır."""
     platforms = {
         "instagram": {"status": "Search incomplete", "url": "", "confidence": "Unknown", "snippet": ""},
         "facebook": {"status": "Search incomplete", "url": "", "confidence": "Unknown", "snippet": ""},
@@ -433,8 +461,8 @@ def search_business_social_profiles(business_name, location="", website=""):
         "website": {"status": "Verified account found" if website else "No account discovered", "url": website or "", "confidence": "Verified" if website else "Medium confidence", "snippet": ""},
     }
     sources = []
-    if not env("SERPER_API_KEY"):
-        return {"platforms": platforms, "sources": sources, "note": "SERPER_API_KEY tanımlı olmadığı için otomatik sosyal medya taraması tamamlanamadı."}
+    if not env("TAVILY_API_KEY") and not env("SERPER_API_KEY"):
+        return {"platforms": platforms, "sources": sources, "note": "TAVILY_API_KEY veya SERPER_API_KEY tanımlı olmadığı için otomatik sosyal medya taraması tamamlanamadı."}
 
     domain_map = {
         "instagram": "instagram.com",
@@ -670,7 +698,7 @@ def generate_intelligence_report(lead_id, scan_depth="standard"):
 
     # Step 7: Opening intelligence
     opening_status = "Opening date unknown"
-    if scan_depth in ("standard", "deep") and env("SERPER_API_KEY"):
+    if scan_depth in ("standard", "deep") and (env("TAVILY_API_KEY") or env("SERPER_API_KEY")):
         op_res = tool_web_ara({"sorgu": f'"{lead["name"]}" ("grand opening" OR "now open" OR "opened") {lead["location"]}', "adet": 4})
         hits = op_res.get("sonuclar") or []
         if hits:
@@ -844,7 +872,7 @@ TOOLS_DEF = [
     },
     {
         "name": "web_ara",
-        "description": "Serper ile Google web/sosyal medya araması yapar.",
+        "description": "Tavily (veya fallback olarak Serper) ile güncel web/sosyal medya araması yapar.",
         "parameters": {
             "type": "object",
             "properties": {"sorgu": {"type": "string"}, "adet": {"type": "integer"}},
@@ -980,7 +1008,7 @@ def execute_tool(name, args):
 
 
 # ==============================================================================
-# SAĞLAYICI & SAF UTF-8 İSTEK/YANIT
+# SAĞLAYICI & SAF UTF-8 İSTEK/YANIT (Gemini + Groq + OpenRouter + OpenAI)
 # ==============================================================================
 def get_provider_chain():
     chain = []
@@ -996,17 +1024,32 @@ def get_provider_chain():
             "key": env("GEMINI_API_KEY"),
             "model": gem_model,
         })
+    if env("GROQ_API_KEY"):
+        chain.append({
+            "provider": "groq",
+            "base": "https://api.groq.com/openai/v1",
+            "key": env("GROQ_API_KEY"),
+            "model": env("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        })
+    if env("OPENROUTER_API_KEY"):
+        chain.append({
+            "provider": "openrouter",
+            "base": "https://openrouter.ai/api/v1",
+            "key": env("OPENROUTER_API_KEY"),
+            "model": env("OPENROUTER_MODEL", "openrouter/free"),
+        })
     if env("OPENAI_API_KEY"):
-        oai = {
+        chain.append({
             "provider": "openai",
             "base": "https://api.openai.com/v1",
             "key": env("OPENAI_API_KEY"),
             "model": env("OPENAI_MODEL", "gpt-4o-mini"),
-        }
-        if pref == "openai":
-            chain.insert(0, oai)
-        else:
-            chain.append(oai)
+        })
+
+    for idx, item in enumerate(chain):
+        if item["provider"] == pref:
+            chain.insert(0, chain.pop(idx))
+            break
     return chain
 
 
@@ -1020,16 +1063,21 @@ def call_llm_with_retry(cfg, messages, system_prompt, tools=True):
         body["tools"] = [{"type": "function", "function": t} for t in TOOLS_DEF]
         body["tool_choice"] = "auto"
 
+    headers = {
+        "Authorization": f"Bearer {cfg['key']}",
+        "Content-Type": "application/json; charset=utf-8",
+    }
+    if cfg.get("provider") == "openrouter":
+        headers["HTTP-Referer"] = env("RENDER_EXTERNAL_URL", "https://localhost")
+        headers["X-Title"] = "AI Business Partner 2.0"
+
     payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     last_err = None
     for attempt in range(3):
         try:
             r = requests.post(
                 cfg["base"].rstrip("/") + "/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {cfg['key']}",
-                    "Content-Type": "application/json; charset=utf-8",
-                },
+                headers=headers,
                 data=payload_bytes,
                 timeout=55,
             )
@@ -1053,13 +1101,18 @@ def stream_llm_text(cfg, messages, system_prompt):
         "temperature": 0.45,
         "stream": True,
     }
+    headers = {
+        "Authorization": f"Bearer {cfg['key']}",
+        "Content-Type": "application/json; charset=utf-8",
+    }
+    if cfg.get("provider") == "openrouter":
+        headers["HTTP-Referer"] = env("RENDER_EXTERNAL_URL", "https://localhost")
+        headers["X-Title"] = "AI Business Partner 2.0"
+
     payload_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     r = requests.post(
         cfg["base"].rstrip("/") + "/chat/completions",
-        headers={
-            "Authorization": f"Bearer {cfg['key']}",
-            "Content-Type": "application/json; charset=utf-8",
-        },
+        headers=headers,
         data=payload_bytes,
         stream=True,
         timeout=60,
@@ -1129,6 +1182,9 @@ def api_health():
         "ok": True,
         "provider": chain[0]["provider"] if chain else None,
         "model": chain[0]["model"] if chain else None,
+        "tavily_enabled": bool(env("TAVILY_API_KEY")),
+        "groq_enabled": bool(env("GROQ_API_KEY")),
+        "openrouter_enabled": bool(env("OPENROUTER_API_KEY")),
         "serpapi_enabled": bool(env("SERPAPI_KEY")),
         "serper_enabled": bool(env("SERPER_API_KEY")),
         "carto_api_key": env("CARTO_API_KEY"),
